@@ -12,6 +12,7 @@ import {
   type PointerEventHandler,
   type ReactNode,
 } from "react";
+import { ThreadStatusColumn } from "./ThreadStatusColumn.js";
 import { useComposedRefs } from "@radix-ui/react-compose-refs";
 import { useAtomValue } from "jotai";
 import { Icon } from "@/components/ui/icon";
@@ -35,7 +36,6 @@ import {
   experimental_ThreadStatusGlyph as ThreadStatusGlyph,
   experimental_ThreadRowMetadata as ThreadRowMetadata,
   experimental_THREAD_ACTION_GROUPS,
-  experimental_useExperiment,
   experimental_useThreadActions,
   experimental_useSidebarThreadSplit,
   experimental_ProviderIcon as ProviderIcon,
@@ -59,7 +59,7 @@ import { useSidebarProjectName } from "../model/use-sidebar-data.js";
 import {
   sidebarShowProviderIconsAtom,
   sidebarShowRowMetadataAtom,
-  THREAD_ROW_METADATA_EXPERIMENT,
+  sidebarShowThreadStatusAtom,
   threadRowActionsAtom,
 } from "../preferences/atoms.js";
 import { ShortcutPill } from "@/components/ui/shortcut-pill";
@@ -347,11 +347,8 @@ function ThreadRowComponent({
   const multiSelection = useMultiSelectionContaining(thread.id);
   const selectionMenu = useThreadSelectionMenu(multiSelection);
   const showProviderIcons = useAtomValue(sidebarShowProviderIconsAtom);
-  const rowMetadataEnabled = experimental_useExperiment(
-    THREAD_ROW_METADATA_EXPERIMENT,
-  );
-  const showRowMetadata =
-    useAtomValue(sidebarShowRowMetadataAtom) && rowMetadataEnabled;
+  const showRowMetadata = useAtomValue(sidebarShowRowMetadataAtom);
+  const showThreadStatus = useAtomValue(sidebarShowThreadStatusAtom);
   const providers = useContext(SidebarProvidersContext);
   const provider = showProviderIcons
     ? providers.find((candidate) => candidate.id === thread.providerId)
@@ -571,46 +568,62 @@ function ThreadRowComponent({
         )}
         style={getHoverActionsInsetStyle(quickActions.length)}
       >
-        <a
-          ref={rowLinkRef}
-          href={thread.href}
-          draggable={false}
-          data-sidebar-thread-shortcut-target=""
-          data-sidebar-thread-id={thread.id}
-          data-sidebar-rename-anchor=""
-          onClick={(event) => {
-            if (isEditing) {
-              event.preventDefault();
-              event.stopPropagation();
-              return;
-            }
-            if (
-              selectionStore.handleClick(thread.id, event, event.currentTarget)
-            ) {
-              event.preventDefault();
-              event.stopPropagation();
-              return;
-            }
-            if (splitAvailable && (event.metaKey || event.ctrlKey)) {
-              event.preventDefault();
-              openInSplit();
-              return;
-            }
-            if (
-              consumeSidebarTitleDoubleClick(thread.id) &&
-              startEditingFromDoubleClick()
-            ) {
-              event.preventDefault();
-              event.stopPropagation();
-              return;
-            }
-            onProjectSelect?.();
-          }}
-          onDoubleClick={isEditing ? undefined : startTitleEditing}
-          aria-label={linkLabel}
-          aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
-          className="absolute inset-0 rounded-md outline-none"
-        />
+        {/* The link lies over the title, so the title's own tooltip never saw the mouse. */}
+        <Tooltip disableHoverableContent>
+          <TooltipTrigger asChild>
+            <a
+              ref={rowLinkRef}
+              href={thread.href}
+              draggable={false}
+              data-sidebar-thread-shortcut-target=""
+              data-sidebar-thread-id={thread.id}
+              data-sidebar-rename-anchor=""
+              onClick={(event) => {
+                if (isEditing) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  return;
+                }
+                if (
+                  selectionStore.handleClick(
+                    thread.id,
+                    event,
+                    event.currentTarget,
+                  )
+                ) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  return;
+                }
+                if (splitAvailable && (event.metaKey || event.ctrlKey)) {
+                  event.preventDefault();
+                  openInSplit();
+                  return;
+                }
+                if (
+                  consumeSidebarTitleDoubleClick(thread.id) &&
+                  startEditingFromDoubleClick()
+                ) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  return;
+                }
+                onProjectSelect?.();
+              }}
+              onDoubleClick={isEditing ? undefined : startTitleEditing}
+              aria-label={linkLabel}
+              aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
+              className="absolute inset-0 rounded-md outline-none"
+            />
+          </TooltipTrigger>
+          <TooltipContent
+            side="right"
+            data-sidebar-full-title=""
+            className="pointer-events-none text-sm"
+          >
+            {labelTitle}
+          </TooltipContent>
+        </Tooltip>
         <span
           className={
             showRowMetadata
@@ -627,6 +640,9 @@ function ThreadRowComponent({
                 "flex-1",
             )}
           >
+            {showThreadStatus ? (
+              <ThreadStatusColumn thread={thread} isChild={options.depth > 0} />
+            ) : null}
             {provider ? (
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -663,7 +679,6 @@ function ThreadRowComponent({
                   "bb-thread-title",
                   crossProjectLabel !== null && "min-w-0 truncate",
                 )}
-                title={labelTitle}
                 onDoubleClick={startTitleEditing}
               >
                 <ThreadTitle threadId={thread.id} />
@@ -704,6 +719,7 @@ function ThreadRowComponent({
         </span>
         {!showRowMetadata || isEditing || isCustomizingActions ? null : (
           <span
+            data-thread-status-line={showThreadStatus ? "" : undefined}
             className={cn(
               "mt-px flex min-w-0 basis-full",
               provider !== undefined && "pl-6",

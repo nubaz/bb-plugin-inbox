@@ -17,7 +17,10 @@ import {
   type PluginSidebarThread,
 } from "@get-bb/plugin-sdk/app";
 import { Icon } from "@/components/ui/icon";
+import { useAtomValue } from "jotai";
 import { cn } from "@/lib/utils";
+import { sidebarShowThreadStatusAtom } from "../preferences/atoms.js";
+import { ThreadStatusColumn } from "../rows/ThreadStatusColumn.js";
 import { AudienceLines, FoldedChildren } from "./ChildAudience.js";
 import { describeEvidence } from "./evidence.js";
 import { holdStill, layoutOf, type HeldLayout } from "./hold-still.js";
@@ -63,6 +66,7 @@ export function InboxTab({
     <ItemRow
       key={item.threadId}
       item={item}
+      thread={state.threadsById.get(item.threadId)}
       faded={faded}
       inLater={inLater}
       active={item.threadId === activeThreadId}
@@ -81,7 +85,10 @@ export function InboxTab({
         openThread(id);
       }}
       actions={actions}
-      onSignedOff={() => setOpenId(null)}
+      onSignOff={() =>
+        setOpenId((current) => (current === item.threadId ? null : current))
+      }
+      onSignOffFailed={() => setOpenId((current) => current ?? item.threadId)}
     />
   );
 
@@ -222,6 +229,7 @@ const SECONDARY_BUTTON_CLASS =
 
 function ItemRow({
   item,
+  thread,
   faded,
   inLater,
   active,
@@ -229,9 +237,11 @@ function ItemRow({
   onToggle,
   onOpenThread,
   actions,
-  onSignedOff,
+  onSignOff,
+  onSignOffFailed,
 }: {
   item: InboxItem;
+  thread: PluginSidebarThread | undefined;
   faded: boolean;
   /** Already in Later, so the row doesn't offer it again. */
   inLater: boolean;
@@ -240,7 +250,9 @@ function ItemRow({
   onToggle: () => void;
   onOpenThread: (threadId: string) => void;
   actions: SignOffActions;
-  onSignedOff: () => void;
+  /** Close this row as the sign-off starts: its answer can come much later. */
+  onSignOff: () => void;
+  onSignOffFailed: () => void;
 }) {
   const [failure, setFailure] = useState<string | null>(null);
   const signOff = (kind: "verify" | "later") => {
@@ -250,13 +262,15 @@ function ItemRow({
     // thread's (a child's dated by its turn end) and only grows with folded
     // news, so the thread's own attention never exceeds it. Using the live
     // thread's instead could cover work the row never showed.
-    actions[kind](item.threadId, item.attentionAt).then(onSignedOff, () =>
+    onSignOff();
+    actions[kind](item.threadId, item.attentionAt).catch(() => {
       setFailure(
         kind === "verify"
           ? "Couldn't save the verification. Try again."
           : "Couldn't put it in Later. Try again.",
-      ),
-    );
+      );
+      onSignOffFailed();
+    });
   };
   return (
     <div
@@ -286,6 +300,7 @@ function ItemRow({
             dotTone(item.tier),
           )}
         />
+        <CacheStatus thread={thread} />
         <span className="bb-thread-title min-w-0 flex-1 truncate">
           <ThreadTitle threadId={item.threadId} />
         </span>
@@ -465,6 +480,7 @@ function RunningFooter({
                   ROW_HEIGHT_CLASS,
                 )}
               >
+                <CacheStatus thread={threadsById.get(entry.threadId)} />
                 <span className="bb-thread-title min-w-0 flex-1 truncate">
                   <ThreadTitle threadId={entry.threadId} />
                 </span>
@@ -494,6 +510,17 @@ function RunningFooter({
         />
       </button>
     </div>
+  );
+}
+
+/** The Threads tab's prompt cache icon, under the same preference. */
+function CacheStatus({ thread }: { thread: PluginSidebarThread | undefined }) {
+  const shown = useAtomValue(sidebarShowThreadStatusAtom);
+  if (!shown || !thread) return null;
+  return (
+    <span className="-mr-1.5 flex shrink-0">
+      <ThreadStatusColumn thread={thread} isChild={thread.parentThreadId !== null} />
+    </span>
   );
 }
 

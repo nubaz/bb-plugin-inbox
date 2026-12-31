@@ -43,6 +43,7 @@ import {
 import {
   sidebarShowProviderIconsAtom,
   sidebarShowRowMetadataAtom,
+  sidebarShowThreadStatusAtom,
 } from "../preferences/atoms.js";
 import { SidebarProjectsContext } from "../model/use-sidebar-data.js";
 import type { ThreadRowOptions } from "./ThreadRow.js";
@@ -194,7 +195,6 @@ interface RenderThreadRowArgs extends Omit<HarnessProps, "thread"> {
   sdk?: PluginSdkTestFakes;
   threadActions?: TestThreadActionsResolver;
   threadBulkActions?: TestThreadBulkActionsResolver;
-  experiments?: string[];
 }
 
 function renderThreadRow({
@@ -209,7 +209,6 @@ function renderThreadRow({
   sdk,
   threadActions = hostThreadActions(),
   threadBulkActions,
-  experiments,
   ...harness
 }: RenderThreadRowArgs = {}): RenderedSlot & {
   rerenderThreadRow(nextThread: PluginSidebarThread): void;
@@ -240,7 +239,6 @@ function renderThreadRow({
       sdk,
       threadActions,
       threadBulkActions,
-      experiments,
     },
   );
   return Object.assign(slot, {
@@ -1102,9 +1100,6 @@ describe("ThreadRow", () => {
         name: "Open Compare Mention target in Mention project",
       }),
     ).not.toBeNull();
-    expect(
-      screen.getByTitle("Compare Mention target in Mention project"),
-    ).not.toBeNull();
     expect(screen.queryByText(/@thread:thr_mentioned/)).toBeNull();
   });
 
@@ -1312,7 +1307,7 @@ describe("ThreadRow", () => {
   });
 
   it("draws other plugins' metadata only while Metadata is on", () => {
-    const slot = renderThreadRow({ experiments: ["threadRowMetadata"] });
+    const slot = renderThreadRow();
     expect(
       slot.container.querySelector("[data-thread-row-metadata]"),
     ).toBeNull();
@@ -1323,19 +1318,24 @@ describe("ThreadRow", () => {
     ).not.toBeNull();
   });
 
-  it("ignores the Metadata preference while its experiment is off", () => {
-    getDefaultStore().set(sidebarShowRowMetadataAtom, true);
+  it("draws the status column before the provider icon without the metadata line", () => {
+    getDefaultStore().set(sidebarShowThreadStatusAtom, true);
     const slot = renderThreadRow();
+    const column = slot.container.querySelector("[data-thread-status-column]");
+    expect(column?.querySelector("[data-thread-row-metadata]")).not.toBeNull();
     expect(
-      slot.container.querySelector("[data-thread-row-metadata]"),
+      slot.container.querySelectorAll("[data-thread-row-metadata]"),
+    ).toHaveLength(1);
+
+    act(() => getDefaultStore().set(sidebarShowThreadStatusAtom, false));
+    expect(
+      slot.container.querySelector("[data-thread-status-column]"),
     ).toBeNull();
   });
 
   it("routes a click on other plugins' metadata like the rest of the row", () => {
     getDefaultStore().set(sidebarShowRowMetadataAtom, true);
-    const slot = renderThreadRow({
-      experiments: ["threadRowMetadata"],
-    });
+    const slot = renderThreadRow();
     const link = screen.getByRole("link", { name: "Open Thread" });
     const row = link.closest("[data-sidebar-rename-row]");
     const items = row?.querySelector("[data-thread-row-metadata]");
@@ -1878,5 +1878,20 @@ describe("ThreadRow", () => {
     expect(
       await screen.findByRole("textbox", { name: "Thread name" }),
     ).toHaveProperty("value", "Thread");
+  });
+
+  it("shows the full title when the mouse rests on the row", async () => {
+    renderThreadRow({
+      thread: createThread({ displayTitle: "A long name the list cuts off" }),
+    });
+    const link = screen.getByRole("link", {
+      name: "Open A long name the list cuts off",
+    });
+
+    fireEvent.pointerMove(link, { pointerType: "mouse" });
+
+    expect((await screen.findByRole("tooltip")).textContent).toBe(
+      "A long name the list cuts off",
+    );
   });
 });

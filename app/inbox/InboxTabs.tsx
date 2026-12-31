@@ -1,11 +1,15 @@
-// The Threads | Inbox switch at the top of the plugin's scroll area. The
+// The Threads | Inbox | Archive switch and the search button at the top of the plugin's scroll area. The
 // Threads tab is upstream's list, untouched; the Inbox tab is ours.
 import type { ReactNode } from "react";
 import { useAtom } from "jotai";
+import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 import { activeTabAtom } from "./atoms.js";
+import { ArchiveTab } from "./ArchiveTab.js";
 import { InboxTab } from "./InboxTab.js";
 import type { InboxView } from "./model/index.js";
+import { SearchPanel, searchTextAtom } from "./SearchPanel.js";
+import { THREAD_STATUS_COLUMN_CSS } from "../rows/ThreadStatusColumn.js";
 import { useInboxView } from "./useInboxView.js";
 import type { SidebarTab } from "../../shared/inbox-preferences.js";
 
@@ -35,20 +39,34 @@ export function InboxTabs({
   threadsTab: ReactNode;
 }) {
   const [tab, setTab] = useAtom(activeTabAtom);
+  const [searchText, setSearchText] = useAtom(searchTextAtom);
+  const searching = searchText !== null;
   const inbox = useInboxView();
   return (
     <div
       data-inbox-tabs=""
       className="flex min-h-full flex-col [--inbox-tabs-height:2.5rem] max-md:[--inbox-tabs-height:3.25rem]"
     >
-      <style>{THREADS_TAB_STICKY_OFFSET_CSS}</style>
-      <TabBar tab={tab} onSelect={setTab} view={inbox.view} />
-      {tab === "inbox" ? (
+      <style>{THREADS_TAB_STICKY_OFFSET_CSS + THREAD_STATUS_COLUMN_CSS}</style>
+      <TabBar
+        tab={searching ? null : tab}
+        onSelect={(next) => {
+          setSearchText(null);
+          setTab(next);
+        }}
+        onToggleSearch={() => setSearchText(searching ? null : "")}
+        view={inbox.view}
+      />
+      {searching ? (
+        <SearchPanel activeThreadId={activeThreadId} onNavigate={onNavigate} />
+      ) : tab === "inbox" ? (
         <InboxTab
           state={inbox}
           activeThreadId={activeThreadId}
           onNavigate={onNavigate}
         />
+      ) : tab === "archive" ? (
+        <ArchiveTab activeThreadId={activeThreadId} onNavigate={onNavigate} />
       ) : (
         threadsTab
       )}
@@ -59,20 +77,26 @@ export function InboxTabs({
 function TabBar({
   tab,
   onSelect,
+  onToggleSearch,
   view,
 }: {
-  tab: SidebarTab;
+  /** null while the search is open. */
+  tab: SidebarTab | null;
   onSelect: (tab: SidebarTab) => void;
+  onToggleSearch: () => void;
   view: InboxView;
 }) {
   return (
-    <div className="sticky top-0 z-[70] flex h-[var(--inbox-tabs-height)] shrink-0 items-center bg-sidebar px-2">
+    <div className="sticky top-0 z-[70] flex h-[var(--inbox-tabs-height)] shrink-0 items-center gap-1 bg-sidebar px-2">
       <div
         role="tablist"
         aria-label="Sidebar"
-        className="flex w-full gap-0.5 rounded-lg bg-state-hover p-0.5 text-xs max-md:text-sm"
+        className="flex min-w-0 flex-1 gap-0.5 rounded-lg bg-state-hover p-0.5 text-xs max-md:text-sm"
       >
-        <TabButton active={tab === "threads"} onClick={() => onSelect("threads")}>
+        <TabButton
+          active={tab === "threads"}
+          onClick={() => onSelect("threads")}
+        >
           Threads
         </TabButton>
         <TabButton active={tab === "inbox"} onClick={() => onSelect("inbox")}>
@@ -86,7 +110,23 @@ function TabBar({
             </span>
           ) : null}
         </TabButton>
+        <TabButton
+          active={tab === "archive"}
+          onClick={() => onSelect("archive")}
+        >
+          Archive
+        </TabButton>
       </div>
+      <button
+        type="button"
+        aria-label={tab === null ? "Close search" : "Search threads"}
+        title={tab === null ? "Close search" : "Search threads"}
+        aria-pressed={tab === null}
+        onClick={onToggleSearch}
+        className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground max-md:size-10"
+      >
+        <Icon name={tab === null ? "X" : "Search"} aria-hidden className="size-4" />
+      </button>
     </div>
   );
 }

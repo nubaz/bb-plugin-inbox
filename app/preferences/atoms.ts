@@ -49,6 +49,9 @@ export const sidebarShowProviderIconsAtom =
   createSyncedPreferenceAtom("showProviderIcons");
 export const sidebarShowRowMetadataAtom =
   createSyncedPreferenceAtom("showRowMetadata");
-export const THREAD_ROW_METADATA_EXPERIMENT = "threadRowMetadata";
 export const sidebarShowEmptyProjectsAtom =
   createSyncedPreferenceAtom("showEmptyProjects");
+
+/** The live prompt cache icon before each thread (fork only). */
+export const sidebarShowThreadStatusAtom =
+  createSyncedPreferenceAtom("showThreadStatus");

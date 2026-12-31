@@ -81,6 +81,7 @@ function renderInbox(
   payloads: Record<string, Record<string, unknown>> = {},
   completions?: Record<string, number | null>,
   activeThreadId: string | null = null,
+  showThreadStatus = false,
 ) {
   const markRead = vi.fn(async () => undefined as never);
   const output = vi.fn(async ({ threadId }: { threadId: string }) => ({
@@ -102,7 +103,7 @@ function renderInbox(
     },
     rpc: {
       listPreferences: () => ({
-        preferences: { ...defaultPreferences(), activeTab: "inbox" },
+        preferences: { ...defaultPreferences(), activeTab: "inbox", showThreadStatus },
       }),
       setPreference: (input: unknown) => input,
       inboxStart: () => ({ startedAt: 0 }),
@@ -258,5 +259,40 @@ describe("Inbox: child Audience on the opened row", () => {
       { method: "toThread", threadId: "thr_perm" },
     ]);
     expect(markRead).not.toHaveBeenCalled();
+  });
+});
+
+describe("Inbox: prompt cache icon", () => {
+  const threads = [
+    { ...PARENT, latestAttentionAt: 100, lastReadAt: 0 },
+    makeSidebarThread({
+      id: "thr_run",
+      projectId: "proj_app",
+      title: "Still working",
+      status: "active",
+    }),
+  ];
+
+  it("shows the Threads tab's icon column on items and running threads", async () => {
+    setPreferencesMirrorStorageForTest(null);
+    const { slot } = renderInbox(threads, {}, undefined, null, true);
+    await screen.findByRole("button", { name: /^Build billing:/ });
+    const item = slot.container.querySelector('[data-inbox-item="thr_parent"]');
+    expect(
+      item?.querySelector('[data-thread-status-column="top"] [data-thread-row-metadata]'),
+    ).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /running/ }));
+    expect(
+      screen
+        .getByRole("list", { name: "Running threads" })
+        .querySelector("[data-thread-status-column]"),
+    ).not.toBeNull();
+  });
+
+  it("leaves the column out while the preference is off", async () => {
+    setPreferencesMirrorStorageForTest(null);
+    const { slot } = renderInbox(threads);
+    await screen.findByRole("button", { name: /^Build billing:/ });
+    expect(slot.container.querySelector("[data-thread-status-column]")).toBeNull();
   });
 });

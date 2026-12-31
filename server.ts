@@ -21,6 +21,8 @@ import {
   type PreferenceValue,
   type PreferenceValues,
 } from "./shared/preferences.js";
+import { registerChildThreads } from "./server/children/index.js";
+import { registerThreadSearch } from "./server/search/index.js";
 import { registerVerification } from "./server/verification/index.js";
 
 const PREFERENCE_KV_PREFIX = "preference:";
@@ -311,6 +313,8 @@ export default async function threadListPlugin(bb: BbPluginApi) {
   );
 
   registerTurnEndClassifier(bb);
+  registerChildThreads(bb);
+  registerThreadSearch(bb);
 
   const { migrated } = await migrateFromUiPreferences(bb);
   if (migrated.length > 0) {
