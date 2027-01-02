@@ -54,7 +54,7 @@ const THREADS = [
     projectId: "proj_app",
     title: "Add retry to webhook sender",
     latestAttentionAt: 15,
-    lastReadAt: 16,
+    lastReadAt: 0,
     environment: {
       id: "env_done",
       name: "env_done",
@@ -74,6 +74,8 @@ const THREADS = [
   }),
 ];
 
+const DONE_ROW = "Add retry to webhook sender: fyi";
+
 function props(): PluginThreadListProps {
   return {
     activeThreadId: null,
@@ -84,76 +86,38 @@ function props(): PluginThreadListProps {
   };
 }
 
-/** The server's Verifications, as the plugin's keyed read answers them. */
+/** The server's Laters, as the plugin's keyed read answers them. */
 type Rows = Record<string, Record<string, unknown>>;
 type MarkInput = { threadId: string; client: string };
 
 const keysOf = (input: unknown) => (input as { keys: string[] }).keys;
 
-function signOffRpc(verifications: Rows, laters: Rows) {
+function signOffRpc(laters: Rows) {
   const read = (rows: Rows) => (input: unknown) =>
     Object.fromEntries(keysOf(input).map((key) => [key, rows[key] ?? null]));
   return {
     // Before every fixture's attention, so finished threads can be items.
     inboxStart: () => ({ startedAt: 0 }),
-    verifications: read(verifications),
     laters: read(laters),
     // No turn-end verdicts stored: every finished turn is a report.
     turnEnds: read({}),
-    verify: vi.fn((input: unknown) => {
-      const { threadId, client } = input as MarkInput;
-      verifications[threadId] = {
-        threadId,
-        verifiedAt: 1_000,
-        client,
-        diffBase: null,
-        prChecksState: "passing",
-      };
-      return verifications[threadId];
-    }),
     later: vi.fn((input: unknown) => {
       const { threadId, client } = input as MarkInput;
       laters[threadId] = { threadId, laterAt: 1_000, client };
       return laters[threadId];
     }),
+    unlater: vi.fn((input: unknown) => {
+      delete laters[(input as { threadId: string }).threadId];
+      return null;
+    }),
   };
 }
-
-/** bb--git and bb--github-pr-status answers: env_done has a diff and a PR. */
-const EVIDENCE_RPC = {
-  status: (input: unknown) =>
-    Object.fromEntries(
-      keysOf(input).map((key) => [
-        key,
-        {
-          outcome: "available",
-          workspace: {
-            allChanges: { fileCount: 3, insertions: 40, deletions: 12 },
-          },
-        },
-      ]),
-    ),
-  pullRequests: (input: unknown) =>
-    Object.fromEntries(
-      keysOf(input).map((key) => [
-        key,
-        {
-          outcome: "available",
-          pullRequest: {
-            number: 12,
-            state: "open",
-            checks: { state: "failing", totalCount: 7, failedCount: 2 },
-          },
-        },
-      ]),
-    ),
-};
 
 function renderList(
   preferences: Partial<PreferenceValues>,
   listProps = props(),
   options: RenderSlotOptions = {},
-  signOffs = signOffRpc({}, {}),
+  signOffs = signOffRpc({}),
 ) {
   const setPreference = vi.fn((input: unknown) => input);
   const slot = renderSlot(registration, listProps, {
@@ -167,7 +131,6 @@ function renderList(
         preferences: { ...defaultPreferences(), ...preferences },
       }),
       setPreference,
-      ...EVIDENCE_RPC,
       ...signOffs,
     },
     sdk: {
@@ -224,9 +187,9 @@ describe("Threads | Inbox tabs", () => {
       "true",
     );
     await screen.findByText("Quiet thread");
-    // New for you counts only the unopened ask; the opened failure is Seen.
+    // New for you counts the unopened ask and report; the opened failure is Seen.
     expect(screen.getByRole("tab", { name: /Inbox/ }).textContent).toBe(
-      "Inbox1",
+      "Inbox2",
     );
   });
 
@@ -257,23 +220,33 @@ describe("Threads | Inbox tabs", () => {
     ).toBeTruthy();
   });
 
-  it("opens a row's reason line, and Answer goes to the thread and closes the drawer", async () => {
+  it("opens the thread in one tap, closes the drawer and marks it read", async () => {
     setPreferencesMirrorStorageForTest(null);
     const listProps = props();
-    const { slot } = renderList({ activeTab: "inbox" }, listProps);
+    const markRead = vi.fn(async () => undefined as never);
+    const { slot } = renderList({ activeTab: "inbox" }, listProps, {
+      sdk: { threads: { markRead, interactions: { list: async () => [] } } },
+    });
 
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Grill: billing edge cases: answer",
-      }),
-    );
-    await screen.findByText("Asks: Charge on renewal or on signup?");
-    fireEvent.click(screen.getByRole("button", { name: "Answer" }));
+    fireEvent.click(await screen.findByRole("button", { name: DONE_ROW }));
 
     expect(slot.inspection.navigateCalls).toEqual([
-      { method: "toThread", threadId: "thr_ask" },
+      { method: "toThread", threadId: "thr_done" },
     ]);
     expect(listProps.onNavigate).toHaveBeenCalledOnce();
+    expect(markRead).toHaveBeenCalledWith({ threadId: "thr_done" });
+    for (const name of ["Verify", "Open", "Later"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+  });
+
+  it("names what asks or broke, and leaves finished work to its dot", async () => {
+    setPreferencesMirrorStorageForTest(null);
+    renderList({ activeTab: "inbox" });
+    const ask = await screen.findByRole("button", { name: "Grill: billing edge cases: answer" });
+    expect(ask.textContent).toContain("answer");
+    await waitFor(() => expect(ask.title).toBe("Asks: Charge on renewal or on signup?"));
+    expect(screen.getByRole("button", { name: DONE_ROW }).textContent).not.toContain("fyi");
   });
 
   it("opens a running thread from the running count", async () => {
@@ -321,262 +294,98 @@ describe("Threads | Inbox tabs", () => {
   });
 });
 
-describe("Inbox: Verify and Later", () => {
-  const VERIFY_ROW = "Add retry to webhook sender: verify";
-
-  it("opens a Verify row with its reason, diffstat, PR checks, and Verify / Open / Later", async () => {
+describe("Inbox: a row opened under the pointer", () => {
+  it("keeps its place but reads as read at once, before the pointer leaves the list", async () => {
     setPreferencesMirrorStorageForTest(null);
-    renderList({ activeTab: "inbox" });
-
-    const seen = await screen.findByRole("region", { name: "Seen" });
-    fireEvent.click(await within(seen).findByRole("button", { name: VERIFY_ROW }));
-
-    await screen.findByText("PR #12: 2 of 7 checks failing");
-    expect(screen.getByText("3 files · +40 −12")).toBeTruthy();
-    expect(screen.getByText("PR #12 · open · 2 of 7 checks failing")).toBeTruthy();
-    for (const name of ["Verify", "Open", "Later"]) {
-      expect(screen.getByRole("button", { name })).toBeTruthy();
-    }
-  });
-
-  it("opening Verify does not mark it read or sign it off through the FYI shortcut", async () => {
-    setPreferencesMirrorStorageForTest(null);
-    const markRead = vi.fn(async () => undefined as never);
-    const { signOffs } = renderList({ activeTab: "inbox" }, props(), {
-      sdk: { threads: { markRead, interactions: { list: async () => [] } } },
+    const done = THREADS.find((thread) => thread.id === "thr_done")!;
+    const listProps = { ...props(), activeThreadId: "thr_done" };
+    const { slot } = renderList({ activeTab: "inbox" }, listProps, {
+      sdk: { threads: { interactions: { list: async () => [] } } },
+      sidebarThreads: {
+        projects: [makePluginProject({ id: "proj_app", name: "App" })],
+        sections: [],
+        threads: [{ ...done, lastReadAt: 20, isUnread: false }],
+      },
     });
-    fireEvent.click(await screen.findByRole("button", { name: VERIFY_ROW }));
-    fireEvent.click(screen.getByRole("button", { name: "Open" }));
-    expect(markRead).not.toHaveBeenCalled();
-    expect(signOffs.verify).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: VERIFY_ROW })).toBeTruthy();
+    await screen.findByRole("button", { name: DONE_ROW });
+    expect(
+      slot.container
+        .querySelector('[data-inbox-item="thr_done"]')
+        ?.getAttribute("data-inbox-unread"),
+    ).toBe("false");
+    expect(document.querySelector('[aria-label$=" new"]')).toBeNull();
   });
+});
 
-  it("keeps evidence off the resting row", async () => {
-    setPreferencesMirrorStorageForTest(null);
-    renderList({ activeTab: "inbox" });
+describe("Inbox: the row's menu", () => {
+  const openMenu = async (name: string) => {
+    fireEvent.contextMenu(await screen.findByRole("button", { name }));
+  };
 
-    await screen.findByRole("button", { name: VERIFY_ROW });
-    expect(screen.queryByText("3 files · +40 −12")).toBeNull();
-    expect(document.querySelector("[data-inbox-evidence]")).toBeNull();
-  });
-
-  it("offers Verify only on Verify items", async () => {
-    setPreferencesMirrorStorageForTest(null);
-    renderList({ activeTab: "inbox" });
-
-    for (const name of [
-      "Grill: billing edge cases: answer",
-      "Regenerate OpenAPI client: failed",
-    ]) {
-      fireEvent.click(await screen.findByRole("button", { name }));
-      expect(screen.getByRole("button", { name: "Later" })).toBeTruthy();
-      expect(screen.queryByRole("button", { name: "Verify" })).toBeNull();
-    }
-  });
-
-  it("stores a Verification for the thread, naming the client, and clears the row", async () => {
+  it("puts an item in Later, naming the client", async () => {
     setPreferencesMirrorStorageForTest(null);
     const { signOffs } = renderList({ activeTab: "inbox" });
+    await openMenu(DONE_ROW);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Later" }));
 
-    fireEvent.click(await screen.findByRole("button", { name: VERIFY_ROW }));
-    fireEvent.click(await screen.findByRole("button", { name: "Verify" }));
-
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: VERIFY_ROW })).toBeNull(),
-    );
-    expect(signOffs.verify).toHaveBeenCalledWith({
+    await waitFor(() => expect(screen.queryByRole("button", { name: DONE_ROW })).toBeNull());
+    expect(signOffs.later).toHaveBeenCalledWith({
       threadId: "thr_done",
       client: expect.stringMatching(/ · /),
     });
-    expect(signOffs.later).not.toHaveBeenCalled();
   });
 
-  it("puts an item in Later without verifying it", async () => {
+  it("marks a read thread unread first, so Later has something to keep", async () => {
     setPreferencesMirrorStorageForTest(null);
-    const { signOffs } = renderList({ activeTab: "inbox" });
-
-    fireEvent.click(await screen.findByRole("button", { name: VERIFY_ROW }));
-    fireEvent.click(await screen.findByRole("button", { name: "Later" }));
-
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: VERIFY_ROW })).toBeNull(),
+    const markUnread = vi.fn(async () => undefined as never);
+    const done = THREADS.find((thread) => thread.id === "thr_done")!;
+    const { signOffs } = renderList(
+      { activeTab: "inbox" },
+      { ...props(), activeThreadId: "thr_done" },
+      {
+        sdk: { threads: { markUnread, interactions: { list: async () => [] } } },
+        sidebarThreads: {
+          projects: [makePluginProject({ id: "proj_app", name: "App" })],
+          sections: [],
+          threads: [{ ...done, lastReadAt: 20, isUnread: false }],
+        },
+      },
     );
-    expect(signOffs.later).toHaveBeenCalledWith({
-      threadId: "thr_done",
-      client: expect.any(String),
-    });
-    expect(signOffs.verify).not.toHaveBeenCalled();
+    await openMenu(DONE_ROW);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Later" }));
+    await waitFor(() => expect(signOffs.later).toHaveBeenCalledOnce());
+    expect(markUnread).toHaveBeenCalledWith({ threadId: "thr_done" });
   });
 
-  it("keeps Later items in a collapsed section, where they can still be opened and verified", async () => {
+  it("keeps Later items in a collapsed section and brings one back from its menu", async () => {
     setPreferencesMirrorStorageForTest(null);
-    const { slot, signOffs } = renderList(
+    const { signOffs } = renderList(
       { activeTab: "inbox" },
       props(),
       {},
-      signOffRpc({}, {
-        thr_done: { threadId: "thr_done", laterAt: 1_000, client: "test" },
-      }),
+      signOffRpc({ thr_done: { threadId: "thr_done", laterAt: 1_000, client: "test" } }),
     );
-
     const section = await screen.findByRole("region", { name: "Later" });
     const toggle = within(section).getByRole("button", { name: /Later\s*1/ });
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("button", { name: VERIFY_ROW })).toBeNull();
-
+    expect(screen.queryByRole("button", { name: DONE_ROW })).toBeNull();
     fireEvent.click(toggle);
-    fireEvent.click(within(section).getByRole("button", { name: VERIFY_ROW }));
-    expect(within(section).queryByRole("button", { name: "Later" })).toBeNull();
-    fireEvent.click(within(section).getByRole("button", { name: "Open" }));
-    expect(slot.inspection.navigateCalls).toEqual([
-      { method: "toThread", threadId: "thr_done" },
-    ]);
+    await openMenu(DONE_ROW);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Move back to Inbox" }));
 
-    fireEvent.click(within(section).getByRole("button", { name: "Verify" }));
     await waitFor(() =>
       expect(screen.queryByRole("region", { name: "Later" })).toBeNull(),
     );
-    expect(signOffs.verify).toHaveBeenCalledOnce();
+    expect(signOffs.unlater).toHaveBeenCalledWith({ threadId: "thr_done" });
+    expect(screen.getByRole("button", { name: DONE_ROW })).toBeTruthy();
   });
 
-  it("clears the row when another client verifies it", async () => {
+  it("follows a Later made in another client", async () => {
     setPreferencesMirrorStorageForTest(null);
-    const verifications: Rows = {};
-    const { slot } = renderList(
-      { activeTab: "inbox" },
-      props(),
-      {},
-      signOffRpc(verifications, {}),
-    );
-    await screen.findByRole("button", { name: VERIFY_ROW });
-
-    verifications.thr_done = {
-      threadId: "thr_done",
-      verifiedAt: 1_000,
-      client: "iPhone · browser",
-      diffBase: null,
-      prChecksState: null,
-    };
+    const laters: Rows = {};
+    const { slot } = renderList({ activeTab: "inbox" }, props(), {}, signOffRpc(laters));
+    await screen.findByRole("button", { name: DONE_ROW });
+    laters.thr_done = { threadId: "thr_done", laterAt: 1_000, client: "iPhone · browser" };
     await slot.behavior.experimental_invalidateRpc([signOffTag("thr_done")]);
-
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: VERIFY_ROW })).toBeNull(),
-    );
-  });
-});
-
-describe("Inbox: coming back", () => {
-  const VERIFY_ROW = "Add retry to webhook sender: verify";
-  /** thr_done was verified at 10, covering a.ts and b.ts; it finished again at 15. */
-  const verified = () =>
-    signOffRpc(
-      {
-        thr_done: {
-          threadId: "thr_done",
-          verifiedAt: 10,
-          client: "Laptop · desktop",
-          diffBase: {
-            headSha: "aaaa111",
-            mergeBaseRef: "base999",
-            files: [
-              { path: "src/a.ts", revision: "100644:1111:100644:a0a0", content: "a\n", headMode: "100644" },
-              { path: "src/b.ts", revision: "100644:2222:100644:b0b0" },
-            ],
-          },
-          prChecksState: "failing",
-        },
-      },
-      {},
-    );
-  async function files<T>(args: {
-    pluginId: string;
-    method: string;
-    input?: unknown;
-    outputSchema: { parse(value: unknown): T };
-  }): Promise<T> {
-    if (args.method === "fileSide") {
-      return args.outputSchema.parse({ outcome: "available", file: { content: "a\n", contentEncoding: "utf8" } });
-    }
-    expect(args).toMatchObject({
-      pluginId: "bb--git",
-      method: "files",
-      input: {
-        environmentId: "env_done",
-        target: { type: "all", mergeBaseBranch: "aaaa111" },
-      },
-    });
-    return args.outputSchema.parse({
-      outcome: "available",
-      mergeBaseRef: "aaaa111",
-      truncated: false,
-      files: [
-        // Unchanged since the Verification: left out.
-        { path: "src/b.ts", revision: "100644:9999:100644:b0b0", additions: 9, deletions: 9 },
-        { path: "src/c.ts", revision: "000000:0000:100644:c1c1", additions: 5, deletions: 2 },
-      ],
-    });
-  }
-
-  it("opens with the diffstat of only what's new, and what was already verified a tap away", async () => {
-    setPreferencesMirrorStorageForTest(null);
-    renderList(
-      { activeTab: "inbox" },
-      props(),
-      {
-        sdk: {
-          threads: { interactions: { list: async () => [] } },
-          plugins: { callRpc: files },
-        },
-      },
-      verified(),
-    );
-
-    fireEvent.click(await screen.findByRole("button", { name: VERIFY_ROW }));
-    await screen.findByText("New changes; PR #12: 2 of 7 checks failing");
-    expect(screen.getByText("1 file · +5 −2")).toBeTruthy();
-    expect(screen.queryByText("3 files · +40 −12")).toBeNull();
-
-    // Already verified: there, but folded away.
-    expect(screen.queryByRole("list", { name: "Already verified" })).toBeNull();
-    fireEvent.click(
-      screen.getByRole("button", { name: /Already verified · 2 files/ }),
-    );
-    const list = screen.getByRole("list", { name: "Already verified" });
-    expect(within(list).getByText("src/a.ts")).toBeTruthy();
-    expect(within(list).getByText("src/b.ts")).toBeTruthy();
-    const priorFile = within(list).getByText("src/a.ts");
-    expect(priorFile.closest("details")?.open).toBe(false);
-    fireEvent.click(priorFile);
-    expect(priorFile.closest("details")?.open).toBe(true);
-    expect(within(list).getByText("a")).toBeTruthy();
-    expect(screen.getByText("Verified on Laptop · desktop")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Verify" })).toBeTruthy();
-  });
-});
-
-describe("Inbox: the verifying client sees the thread come back", () => {
-  it("reads the thread's sign-offs again once the server has the Verification", async () => {
-    setPreferencesMirrorStorageForTest(null);
-    const signOffs = signOffRpc({}, {});
-    const reads = vi.fn(signOffs.verifications);
-    renderList({ activeTab: "inbox" }, props(), {}, {
-      ...signOffs,
-      verifications: reads,
-    });
-
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Add retry to webhook sender: verify" }),
-    );
-    fireEvent.click(await screen.findByRole("button", { name: "Verify" }));
-    await waitFor(() => expect(signOffs.verify).toHaveBeenCalledOnce());
-
-    // Otherwise the prediction, which covers all future work, can outlive the
-    // write and the thread never comes back here.
-    await waitFor(() =>
-      expect(reads).toHaveBeenLastCalledWith({ keys: ["thr_done"] }),
-    );
-    const after = reads.mock.invocationCallOrder.at(-1)!;
-    expect(after).toBeGreaterThan(signOffs.verify.mock.invocationCallOrder[0]!);
+    await waitFor(() => expect(screen.queryByRole("button", { name: DONE_ROW })).toBeNull());
   });
 });

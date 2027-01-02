@@ -1,7 +1,7 @@
 // A child's own item dates by its latest turn end. bb doesn't advance a
 // child's `latestAttentionAt` when it finishes a turn (#14), so a child that
 // answers to the human (ADR 0002) would otherwise never show a later turn:
-// Verify, FYI, Later and New / Seen all compare against attention.
+// FYI, Later and New / Seen all compare against attention.
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import type { InboxSnapshot } from "./types.js";
 

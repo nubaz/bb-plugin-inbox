@@ -1,5 +1,5 @@
 // When the Inbox started (ADR 0010): recorded once, on the plugin's first run,
-// and never overwritten. Verify and FYI items only cover work after it.
+// and never overwritten. FYI items only cover work after it.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 
 const STARTED_AT_KEY = "inbox:startedAt";

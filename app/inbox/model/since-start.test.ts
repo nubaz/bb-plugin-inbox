@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { deriveInbox } from "./index.js";
 import {
-  DIFF,
-  environment,
   makeSidebarThread,
   QUESTION,
   snapshot,
@@ -10,11 +8,10 @@ import {
 
 const START = 500;
 
-/** A finished thread in env_a with a diff, unopened since its attention. */
+/** A finished thread unopened since its attention. */
 const finished = (latestAttentionAt: number, id = "thr_old") =>
   makeSidebarThread({
     id,
-    environment: environment("env_a"),
     latestAttentionAt,
     lastReadAt: 0,
   });
@@ -28,7 +25,6 @@ describe("deriveInbox: the Inbox starts at install (ADR 0010)", () => {
           finished(START, "thr_at_start"),
           makeSidebarThread({ id: "thr_report", latestAttentionAt: 400 }),
         ],
-        evidence: { env_a: DIFF },
         inboxStartedAt: START,
       }),
     );
@@ -36,15 +32,14 @@ describe("deriveInbox: the Inbox starts at install (ADR 0010)", () => {
     expect(view.seen).toEqual([]);
   });
 
-  it("makes the same thread a Verify item once it finishes new work", () => {
+  it("makes the same thread an item once it finishes new work", () => {
     const view = deriveInbox(
       snapshot({
         threads: [finished(600)],
-        evidence: { env_a: DIFF },
         inboxStartedAt: START,
       }),
     );
-    expect(view.newForYou).toMatchObject([{ threadId: "thr_old", tier: "verify" }]);
+    expect(view.newForYou).toMatchObject([{ threadId: "thr_old", tier: "fyi" }]);
   });
 
   it("still shows an old thread that is Blocked on you or Broken", () => {
@@ -64,7 +59,7 @@ describe("deriveInbox: the Inbox starts at install (ADR 0010)", () => {
     ]);
   });
 
-  it("holds back Verify and FYI while the start time loads", () => {
+  it("holds back FYI while the start time loads", () => {
     const view = deriveInbox(
       snapshot({
         threads: [
@@ -72,7 +67,6 @@ describe("deriveInbox: the Inbox starts at install (ADR 0010)", () => {
           makeSidebarThread({ id: "thr_report", latestAttentionAt: 600 }),
           makeSidebarThread({ id: "thr_err", status: "error", latestAttentionAt: 600 }),
         ],
-        evidence: { env_a: DIFF },
         inboxStartedAt: null,
       }),
     );

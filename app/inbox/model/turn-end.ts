@@ -113,7 +113,7 @@ export function usedGrilling(
  * A finished turn that ended with a question for the human: Blocked on you.
  * Runs after the pending-interaction, Broken and running rules, so a form,
  * plan or permission keeps its own word and a new running turn is counted.
- * Only covers turns after the Inbox started and not already verified. While
+ * Only covers turns after the Inbox started. While
  * the verdict is pending the thread stays in the Running count; while the
  * verdicts load it holds back, so no item flashes up as FYI first.
  */
@@ -122,8 +122,6 @@ export function asks(
   snapshot: InboxSnapshot,
 ): Outcome | null {
   if (!needsTurnEnd(thread, snapshot)) return null;
-  const verifiedAt = snapshot.verifications[thread.id]?.verifiedAt ?? 0;
-  if (verifiedAt >= turnEndedAt(thread, snapshot)!) return null;
   switch (turnEndOf(thread, snapshot)) {
     case "question":
       return item({

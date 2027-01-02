@@ -3,14 +3,14 @@
   "version": "0.1.1",
   "private": true,
   "type": "module",
-  "description": "Puts every agent thread that needs you in one tab: questions to answer, failed runs, and finished work to verify.",
+  "description": "Puts every agent thread that needs you in one tab: questions to answer, failed runs, and finished work to look at.",
   "engines": {
     "bb": ">=0.0",
     "bbPluginSdk": ">=0.6.112"
   },
   "bb": {
     "name": "Agent Inbox",
-    "description": "Puts every agent thread that needs you in one tab: questions to answer, failed runs, and finished work to verify.",
+    "description": "Puts every agent thread that needs you in one tab: questions to answer, failed runs, and finished work to look at.",
     "branding": {
       "icon": "ListView"
     },
@@ -33,13 +33,12 @@
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
+    "@get-bb/plugin-sdk": "0.6.157",
     "@radix-ui/react-checkbox": "^1.4.1",
     "@radix-ui/react-compose-refs": "^1.1.5",
     "@radix-ui/react-slot": "^1.5.0",
     "jotai": "^2.20.3",
-    "zod": "^4.6.7",
-    "diff": "^8.0.2",
-    "@get-bb/plugin-sdk": "0.6.157"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@radix-ui/react-context-menu": "^2.4.1",

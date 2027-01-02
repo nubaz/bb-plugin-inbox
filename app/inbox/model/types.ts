@@ -1,25 +1,19 @@
 // The inbox model's shared shapes. Terms follow CONTEXT.md (Item, Tier,
 // Blocked on you, Broken, Running count, New for you / Seen).
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
-import type {
-  Later,
-  Verification,
-} from "../../../shared/inbox-verification.js";
+import type { Later } from "../../../shared/inbox-verification.js";
 import type { TurnEnd } from "../../../shared/inbox-turn-end.js";
 import type { PendingInteractionSummary } from "./blocked.js";
-import type { ComingBack, ScopedChanges } from "./coming-back.js";
 import type { RuntimeTracking } from "./running.js";
-import type { EnvironmentEvidence } from "./verify.js";
 
-export type Tier = "blocked" | "broken" | "verify" | "fyi";
-export type Word = "answer" | "approve" | "failed" | "verify" | "fyi" | "unread";
+export type Tier = "blocked" | "broken" | "fyi";
+export type Word = "answer" | "approve" | "failed" | "fyi" | "unread";
 
 /** Tier order in the list: lower first. */
 export const TIER_ORDER: Readonly<Record<Tier, number>> = {
   blocked: 0,
   broken: 1,
-  verify: 2,
-  fyi: 3,
+  fyi: 2,
 };
 
 export interface InboxSnapshot {
@@ -51,14 +45,10 @@ export interface InboxSnapshot {
    */
   turnEndsWaitingSince: Readonly<Record<string, number>>;
   runtime: RuntimeTracking;
-  /** Per environment id, once loaded: its diff and pull request. */
-  evidence: Readonly<Record<string, EnvironmentEvidence>>;
-  /** The latest Verification per thread id. */
-  verifications: Readonly<Record<string, Verification>>;
   /** The latest Later per thread id. */
   laters: Readonly<Record<string, Later>>;
-  /** Per verified thread id, its changes since the Verification's diff base. */
-  scoped: Readonly<Record<string, ScopedChanges>>;
+  /** The thread on screen: its read FYI item stays until the human leaves it. */
+  activeThreadId: string | null;
   /** When the Inbox started (ADR 0010); null while it loads. */
   inboxStartedAt: number | null;
   now: number;
@@ -70,11 +60,7 @@ export interface InboxItem {
   tier: Tier;
   word: Word;
   reason: string;
-  /** What a Verify item carries to check; null on every other tier. */
-  evidence: EnvironmentEvidence | null;
   attentionAt: number;
-  /** Set when a verified thread is coming back (ADR 0003). */
-  comingBack?: ComingBack;
   /** A `human`-audience child's item: its parent, named on the row (ADR 0002). */
   parentThreadId?: string;
   /** A `human`-audience child's item: why it got its own item (ADR 0008). */
@@ -114,10 +100,8 @@ export interface InboxView {
   tabCount: number;
 }
 
-/** What an item wants of the human, and its evidence if it has any. */
-export type Need = Pick<InboxItem, "tier" | "word" | "reason" | "comingBack"> & {
-  evidence?: EnvironmentEvidence;
-};
+/** What an item wants of the human. */
+export type Need = Pick<InboxItem, "tier" | "word" | "reason">;
 
 /** Where one thread lands in the view. */
 export type Outcome =

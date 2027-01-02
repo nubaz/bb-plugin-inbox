@@ -1,31 +1,29 @@
-// The Inbox tab in "Paper dots" (ADR 0001): one-line rows (dot, title, one
-// word) under New for you, then a faded Seen band, then a collapsed Later
-// section. Tapping a row opens its
-// reason line, its evidence (Verify items only; scoped to what's new when a
-// verified thread is coming back, with what was already verified a tap away)
-// and visible buttons: Verify on Verify items only, Answer or Open, and Later.
-// A child's own item names its parent and why it has one; folded children's
-// news is listed with Open helper for a child's permission. Running threads
-// are one counted line in a sticky footer, never rows.
+// The Inbox tab in "Paper dots" (ADR 0001): one-line rows (dot, title, and a
+// word on what asks or broke) under New for you, then a faded Seen band, then
+// a collapsed Later section. Tapping a row opens its thread and marks it read
+// (ADR 0011); a helper's permission opens the helper. Everything else is in
+// bb's thread menu on right-click or long-press: mark unread, archive, and our
+// Later. Running threads are one counted line in a sticky footer, never rows.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ThreadTitle,
+  experimental_THREAD_ACTION_GROUPS,
+  experimental_ThreadActionsContextMenu as ThreadActionsContextMenu,
   experimental_ThreadStatusGlyph as ThreadStatusGlyph,
   experimental_resolveThreadStatus as resolveThreadStatus,
   useBbNavigate,
   useSdk,
   type PluginSidebarThread,
+  type PluginThreadActionsInlineItem,
 } from "@get-bb/plugin-sdk/app";
 import { Icon } from "@/components/ui/icon";
 import { useAtomValue } from "jotai";
 import { cn } from "@/lib/utils";
 import { sidebarShowThreadStatusAtom } from "../preferences/atoms.js";
 import { ThreadStatusColumn } from "../rows/ThreadStatusColumn.js";
-import { AudienceLines, FoldedChildren } from "./ChildAudience.js";
-import { describeEvidence } from "./evidence.js";
+import { toThreadActionTarget } from "../rows/threadActionTarget.js";
 import { holdStill, layoutOf, type HeldLayout } from "./hold-still.js";
 import type {
-  ComingBack,
   InboxItem,
   RunningThread,
   Tier,
@@ -56,41 +54,40 @@ export function InboxTab({
     onNavigate();
   };
   const [laterExpanded, setLaterExpanded] = useState(false);
-  const [openId, setOpenId] = useState<string | null>(null);
   const { view, handlers } = useHeldView(state);
   const actions = useSignOffActions(state.refreshSignOffs);
+  const unreadIds = new Set(state.view.newForYou.map((item) => item.threadId));
+  const markRead = (threadId: string) => {
+    void sdk.threads.markRead({ threadId }).catch(() => {
+      // Opening the thread marks it read too; another tap can retry.
+    });
+  };
 
   if (!state.ready) return null;
   const empty = view.newForYou.length === 0 && view.seen.length === 0;
-  const row = (item: InboxItem, faded: boolean, inLater = false) => (
-    <ItemRow
-      key={item.threadId}
-      item={item}
-      thread={state.threadsById.get(item.threadId)}
-      faded={faded}
-      inLater={inLater}
-      active={item.threadId === activeThreadId}
-      open={openId === item.threadId}
-      onToggle={() =>
-        setOpenId((current) => (current === item.threadId ? null : item.threadId))
-      }
-      onOpenThread={(id) => {
-        if (id === item.threadId && item.tier === "fyi") {
-          // Navigating to the already-active owner does not remount its chat.
-          // Explicitly read it so opening new folded reports clears FYI too.
-          void sdk.threads.markRead({ threadId: id }).catch(() => {
-            // Navigation still opens the thread; a later Open can retry.
-          });
-        }
-        openThread(id);
-      }}
-      actions={actions}
-      onSignOff={() =>
-        setOpenId((current) => (current === item.threadId ? null : current))
-      }
-      onSignOffFailed={() => setOpenId((current) => current ?? item.threadId)}
-    />
-  );
+  const row = (item: InboxItem, inLater = false) => {
+    const thread = state.threadsById.get(item.threadId);
+    if (!thread) return null;
+    return (
+      <ItemRow
+        key={item.threadId}
+        item={item}
+        thread={thread}
+        unread={unreadIds.has(item.threadId)}
+        inLater={inLater}
+        active={item.threadId === activeThreadId}
+        onOpen={() => {
+          // The helper that waits is where the human can answer.
+          const target = item.childPermission?.childThreadId ?? item.threadId;
+          // Right away, and also for the thread already on screen, which
+          // navigating doesn't open again.
+          markRead(target);
+          openThread(target);
+        }}
+        actions={actions}
+      />
+    );
+  };
 
   return (
     <>
@@ -102,7 +99,7 @@ export function InboxTab({
         {view.newForYou.length > 0 ? (
           <section aria-label="New for you">
             <BandLabel>New for you</BandLabel>
-            {view.newForYou.map((item) => row(item, false))}
+            {view.newForYou.map((item) => row(item))}
           </section>
         ) : null}
         {view.seen.length > 0 ? (
@@ -111,7 +108,7 @@ export function InboxTab({
             className="mt-2 rounded-md bg-state-hover/60 pb-1"
           >
             <BandLabel>Seen</BandLabel>
-            {view.seen.map((item) => row(item, true))}
+            {view.seen.map((item) => row(item))}
           </section>
         ) : null}
         {empty ? (
@@ -141,7 +138,7 @@ export function InboxTab({
               />
             </button>
             {laterExpanded
-              ? view.later.map((item) => row(item, true, true))
+              ? view.later.map((item) => row(item, true))
               : null}
           </section>
         ) : null}
@@ -218,237 +215,106 @@ function dotTone(tier: Tier): string {
     case "broken":
       return "bg-destructive";
     default:
-      return "bg-subtle-foreground/60";
+      return "bg-sidebar-foreground";
   }
 }
-
-const PRIMARY_BUTTON_CLASS =
-  "bg-primary text-primary-foreground hover:bg-primary/90";
-const SECONDARY_BUTTON_CLASS =
-  "border border-border-hairline bg-sidebar text-sidebar-foreground hover:bg-state-hover";
 
 function ItemRow({
   item,
   thread,
-  faded,
+  unread,
   inLater,
   active,
-  open,
-  onToggle,
-  onOpenThread,
+  onOpen,
   actions,
-  onSignOff,
-  onSignOffFailed,
 }: {
   item: InboxItem;
-  thread: PluginSidebarThread | undefined;
-  faded: boolean;
-  /** Already in Later, so the row doesn't offer it again. */
+  thread: PluginSidebarThread;
+  /** Live, not the held band: a row opened under the pointer reads as read. */
+  unread: boolean;
+  /** Already in Later, so the menu offers the way back instead. */
   inLater: boolean;
   active: boolean;
-  open: boolean;
-  onToggle: () => void;
-  onOpenThread: (threadId: string) => void;
+  onOpen: () => void;
   actions: SignOffActions;
-  /** Close this row as the sign-off starts: its answer can come much later. */
-  onSignOff: () => void;
-  onSignOffFailed: () => void;
 }) {
-  const [failure, setFailure] = useState<string | null>(null);
-  const signOff = (kind: "verify" | "later") => {
-    setFailure(null);
-    // A sign-off covers exactly what this row shows. The item is derived
-    // from the same snapshot as its thread, and its attention starts at the
-    // thread's (a child's dated by its turn end) and only grows with folded
-    // news, so the thread's own attention never exceeds it. Using the live
-    // thread's instead could cover work the row never showed.
-    onSignOff();
-    actions[kind](item.threadId, item.attentionAt).catch(() => {
-      setFailure(
-        kind === "verify"
-          ? "Couldn't save the verification. Try again."
-          : "Couldn't put it in Later. Try again.",
-      );
-      onSignOffFailed();
-    });
+  const sdk = useSdk();
+  const [failed, setFailed] = useState(false);
+  const putInLater = async () => {
+    setFailed(false);
+    try {
+      // A read FYI item has nothing left to show, so Later keeps it unread.
+      if (item.tier === "fyi" && !thread.isUnread) {
+        await sdk.threads.markUnread({ threadId: item.threadId });
+      }
+      // Covers exactly what this row shows, never work it hasn't shown yet.
+      await actions.later(item.threadId, item.attentionAt);
+    } catch {
+      setFailed(true);
+    }
   };
+  const takeOutOfLater = async () => {
+    setFailed(false);
+    try {
+      await actions.unlater(item.threadId);
+    } catch {
+      setFailed(true);
+    }
+  };
+  const inline: PluginThreadActionsInlineItem[] = [
+    {
+      key: "agent-inbox/later",
+      group: experimental_THREAD_ACTION_GROUPS.state,
+      action: inLater
+        ? { label: "Move back to Inbox", icon: "ArrowUp", run: takeOutOfLater }
+        : { label: "Later", icon: "Clock", run: putInLater },
+    },
+  ];
+  // What asks or broke is named; finished work only has its dot.
+  const word = item.tier === "fyi" ? null : item.word;
   return (
-    <div
-      data-inbox-item={item.threadId}
-      className={cn(
-        "rounded-md",
-        open && "bg-sidebar-accent",
-        faded && !open && "opacity-60",
-      )}
-    >
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-label={`${item.title}: ${item.word}`}
-        onClick={onToggle}
-        className={cn(
-          "flex w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm text-sidebar-foreground",
-          ROW_HEIGHT_CLASS,
-          !open && "hover:bg-sidebar-accent",
-          active && !open && "bg-state-active",
-        )}
+    <div data-inbox-item={item.threadId} data-inbox-unread={unread}>
+      <ThreadActionsContextMenu
+        thread={toThreadActionTarget(thread)}
+        inline={inline}
       >
-        <span
-          aria-hidden
+        <button
+          type="button"
+          aria-label={`${item.title}: ${item.word}`}
+          aria-current={active ? "page" : undefined}
+          title={item.reason}
+          onClick={onOpen}
           className={cn(
-            "inline-block size-1.5 shrink-0 rounded-full",
-            dotTone(item.tier),
+            "flex w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm text-sidebar-foreground hover:bg-sidebar-accent",
+            ROW_HEIGHT_CLASS,
+            active && "bg-state-active",
+            !unread && !active && "opacity-60",
           )}
-        />
-        <CacheStatus thread={thread} />
-        <span className="bb-thread-title min-w-0 flex-1 truncate">
-          <ThreadTitle threadId={item.threadId} />
-        </span>
-        <span className={cn("shrink-0 text-xs", wordTone(item.tier))}>
-          {item.word}
-        </span>
-      </button>
-      {open ? (
-        <div className="flex flex-col gap-1 pr-2 pb-1.5 pl-[1.375rem]">
-          <span className={cn("text-xs break-words", wordTone(item.tier))}>
-            {item.reason}
-          </span>
-          {item.evidence
-            ? describeEvidence(item.evidence).map((line) => (
-                <span
-                  key={line}
-                  data-inbox-evidence=""
-                  className="text-xs break-words text-muted-foreground tabular-nums"
-                >
-                  {line}
-                </span>
-              ))
-            : null}
-          {item.comingBack && item.comingBack.verifiedPaths.length > 0 ? (
-            <AlreadyVerified comingBack={item.comingBack} />
-          ) : null}
-          <AudienceLines item={item} />
-          <FoldedChildren item={item} onOpenThread={onOpenThread} />
-          <span className="-ml-2.5 flex flex-wrap items-center gap-1.5 pt-0.5">
-            {item.childPermission ? (
-              <RowButton
-                className={PRIMARY_BUTTON_CLASS}
-                onClick={() => onOpenThread(item.childPermission!.childThreadId)}
-              >
-                Open helper
-              </RowButton>
-            ) : null}
-            {item.tier === "verify" ? (
-              <RowButton
-                className={PRIMARY_BUTTON_CLASS}
-                onClick={() => signOff("verify")}
-              >
-                Verify
-              </RowButton>
-            ) : null}
-            <RowButton
-              className={
-                item.tier === "verify" || item.childPermission
-                  ? SECONDARY_BUTTON_CLASS
-                  : PRIMARY_BUTTON_CLASS
-              }
-              onClick={() => onOpenThread(item.threadId)}
-            >
-              {item.tier === "blocked" && !item.childPermission
-                ? "Answer"
-                : "Open"}
-            </RowButton>
-            {inLater ? null : (
-              <RowButton
-                className={SECONDARY_BUTTON_CLASS}
-                onClick={() => signOff("later")}
-              >
-                Later
-              </RowButton>
+        >
+          <span
+            aria-hidden
+            className={cn(
+              "inline-block size-1.5 shrink-0 rounded-full",
+              item.tier === "fyi" && !unread ? "bg-transparent" : dotTone(item.tier),
             )}
+          />
+          <CacheStatus thread={thread} />
+          <span className="bb-thread-title min-w-0 flex-1 truncate">
+            <ThreadTitle threadId={item.threadId} />
           </span>
-          {failure ? (
-            <span role="alert" className="text-xs text-destructive">
-              {failure}
+          {word ? (
+            <span className={cn("shrink-0 text-xs", wordTone(item.tier))}>
+              {word}
             </span>
           ) : null}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-/** What the Verification covered: out of the way, one tap to see. */
-function AlreadyVerified({ comingBack }: { comingBack: ComingBack }) {
-  const [expanded, setExpanded] = useState(false);
-  const count = comingBack.verifiedPaths.length;
-  return (
-    <div className="-ml-2.5 flex flex-col">
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((open) => !open)}
-        className={cn(
-          "inline-flex w-fit items-center gap-1 rounded-md px-2.5 text-left text-xs text-subtle-foreground hover:text-muted-foreground max-md:text-sm",
-          BUTTON_HEIGHT_CLASS,
-        )}
-      >
-        <span>
-          Already verified · {count === 1 ? "1 file" : `${count} files`}
+        </button>
+      </ThreadActionsContextMenu>
+      {failed ? (
+        <span role="alert" className="block px-2 pb-1 text-xs text-destructive">
+          Couldn't save it. Try again.
         </span>
-        <Icon
-          name="ChevronRight"
-          className={cn("size-3 transition-transform", expanded && "rotate-90")}
-        />
-      </button>
-      {expanded ? (
-        <div className="flex flex-col gap-0.5 pb-1 pl-2.5">
-          <ul aria-label="Already verified" className="flex flex-col gap-0.5">
-            {comingBack.verifiedFiles.map(({ path, content }) => (
-              <li key={path} className="min-w-0 text-xs break-all text-muted-foreground">
-                {content === undefined ? path : (
-                  <details>
-                    <summary className="flex min-h-10 cursor-pointer items-center rounded-md py-1">
-                      {path}
-                    </summary>
-                    <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap break-all rounded border border-border-hairline p-2 text-[11px]">
-                      {content || "(empty file)"}
-                    </pre>
-                  </details>
-                )}
-              </li>
-            ))}
-          </ul>
-          <span className="text-xs text-subtle-foreground">
-            Verified on {comingBack.client}
-          </span>
-        </div>
       ) : null}
     </div>
-  );
-}
-
-function RowButton({
-  className,
-  onClick,
-  children,
-}: {
-  className: string;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        "inline-flex items-center justify-center rounded-md px-2.5 text-xs font-medium max-md:px-4 max-md:text-sm",
-        BUTTON_HEIGHT_CLASS,
-        className,
-      )}
-    >
-      {children}
-    </button>
   );
 }
 

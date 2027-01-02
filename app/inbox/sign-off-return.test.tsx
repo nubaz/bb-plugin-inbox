@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-// Issue #25: on the client that tapped Verify or Later, the thread must come
+// Issue #25: on the client that chose Later, the thread must come
 // back when it finishes new work, without a reload. Live, the server's
 // refresh of the thread's sign-off reads starts before the write is
 // acknowledged, and is still reading when the acknowledgement lands. The
@@ -28,13 +28,13 @@ const registration = app.threadLists[0];
 if (!registration) throw new Error("thread list slot not registered");
 
 const THREAD_ID = "thr_done";
-const ROW = "Add retry to webhook sender: verify";
+const ROW = "Add retry to webhook sender: fyi";
 const FINISHED = makeSidebarThread({
   id: THREAD_ID,
   projectId: "proj_app",
   title: "Add retry to webhook sender",
   latestAttentionAt: 15,
-  lastReadAt: 16,
+  lastReadAt: 0,
   environment: {
     id: "env_done",
     name: "env_done",
@@ -103,34 +103,6 @@ const report = (turnKey: number, completedAt: number | null = null) => ({
   classifiedAt: completedAt ?? turnKey,
 });
 
-/** What the server's Verification covered: src/a.ts as it was then. */
-const DIFF_BASE = {
-  headSha: "aaaa111",
-  mergeBaseRef: "base999",
-  files: [
-    { path: "src/a.ts", revision: "100644:1111:100644:a0a0", content: "a\n", headMode: "100644" },
-  ],
-};
-
-/** bb--git since the Verification's head: a.ts as verified, c.ts new. */
-async function gitFiles<T>(args: {
-  method: string;
-  outputSchema: { parse(value: unknown): T };
-}): Promise<T> {
-  if (args.method === "fileSide") {
-    return args.outputSchema.parse({
-      outcome: "available",
-      file: { content: "a\n", contentEncoding: "utf8" },
-    });
-  }
-  return args.outputSchema.parse({
-    outcome: "available",
-    mergeBaseRef: "aaaa111",
-    truncated: false,
-    files: [{ path: "src/c.ts", revision: "000000:0000:100644:c1c1", additions: 5, deletions: 2 }],
-  });
-}
-
 function gate() {
   let open!: () => void;
   const opened = new Promise<void>((resolve) => (open = resolve));
@@ -142,7 +114,6 @@ function gate() {
  * acknowledged; sign-off reads wait while `holdReads` holds them.
  */
 function server() {
-  const verifications: Rows = {};
   const laters: Rows = {};
   let acknowledgement = gate();
   let readsHeld: Promise<void> | null = null;
@@ -174,7 +145,6 @@ function server() {
     /** The next writes fail instead of being stored. */
     refuseWrites() {
       refuse = true;
-      verifications[THREAD_ID] = null;
       laters[THREAD_ID] = null;
     },
     holdReads() {
@@ -187,22 +157,9 @@ function server() {
     },
     rpc: {
       inboxStart: () => ({ startedAt: 0 }),
-      verifications: read(verifications),
       laters: read(laters),
       turnEnds: (input: unknown) =>
         Object.fromEntries(keysOf(input).map((key) => [key, verdicts[key] ?? null])),
-      verify: vi.fn((input: unknown) => {
-        const { threadId, client } = input as { threadId: string; client: string };
-        if (refuse) return written(null);
-        verifications[threadId] = {
-          threadId,
-          verifiedAt: 1_000,
-          client,
-          diffBase: DIFF_BASE,
-          prChecksState: "passing",
-        };
-        return written(verifications[threadId]);
-      }),
       later: vi.fn((input: unknown) => {
         const { threadId, client } = input as { threadId: string; client: string };
         if (refuse) return written(null);
@@ -234,22 +191,11 @@ function renderInbox() {
         preferences: { ...defaultPreferences(), activeTab: "inbox" },
       }),
       setPreference: (input: unknown) => input,
-      status: (input: unknown) =>
-        Object.fromEntries(
-          keysOf(input).map((key) => [
-            key,
-            {
-              outcome: "available",
-              workspace: { allChanges: { fileCount: 1, insertions: 3, deletions: 0 } },
-            },
-          ]),
-        ),
-      pullRequests: (input: unknown) =>
-        Object.fromEntries(keysOf(input).map((key) => [key, { outcome: "absent" }])),
       ...backend.rpc,
     },
     sdk: {
       threads: {
+        markUnread: async () => undefined as never,
         interactions: { list: async () => [] },
         output: async ({ threadId }: { threadId: string }) => ({ output: `Report from ${threadId}` }),
         events: {
@@ -259,26 +205,25 @@ function renderInbox() {
               : [{ type: "turn/completed", createdAt: completions[threadId] }]) as never,
         },
       },
-      plugins: { callRpc: gitFiles },
     },
   });
   return { backend, slot };
 }
 
+async function chooseLater(row: string) {
+  fireEvent.contextMenu(await screen.findByRole("button", { name: row }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Later" }));
+}
+
 /**
- * Tap the row and the action. The server stores the sign-off, starts
+ * Choose Later on the row. The server stores the sign-off, starts
  * refreshing the thread's reads, and acknowledges the write while that
  * refresh is still reading, as it did live.
  */
-async function signOff(
-  { backend, slot }: ReturnType<typeof renderInbox>,
-  action: "Verify" | "Later",
-) {
-  fireEvent.click(await screen.findByRole("button", { name: ROW }));
-  fireEvent.click(await screen.findByRole("button", { name: action }));
+async function signOff({ backend, slot }: ReturnType<typeof renderInbox>) {
+  await chooseLater(ROW);
   await waitFor(() => expect(screen.queryByRole("button", { name: ROW })).toBeNull());
-  const method = action === "Verify" ? backend.rpc.verify : backend.rpc.later;
-  await waitFor(() => expect(method).toHaveBeenCalledOnce());
+  await waitFor(() => expect(backend.rpc.later).toHaveBeenCalledOnce());
 
   const releaseReads = backend.holdReads();
   const readsBefore = backend.readKeys.length;
@@ -297,7 +242,7 @@ async function signOff(
  */
 async function finishAgain(slot: RenderedSlot) {
   await act(async () => {
-    threads = [{ ...FINISHED, latestAttentionAt: 2_000, lastReadAt: 2_000 }];
+    threads = [{ ...FINISHED, latestAttentionAt: 2_000, lastReadAt: 16 }];
     for (const listener of listeners) listener();
   });
   verdicts = { [THREAD_ID]: report(2_000) };
@@ -305,89 +250,41 @@ async function finishAgain(slot: RenderedSlot) {
 }
 
 describe("Inbox: a signed-off thread comes back on the client that signed it off (#25)", () => {
-  it("comes back after Verify when its new work finishes, scoped by the server's Verification", async () => {
-    const inbox = renderInbox();
-    await signOff(inbox, "Verify");
-
-    await finishAgain(inbox.slot);
-
-    // Scoping needs the server's diff base, which the prediction lacks.
-    // Until it arrives the row can show, go and come back, so a row found once
-    // may be gone by the click: open whichever row is there now.
-    await waitFor(
-      () => {
-        const row = screen.getByRole("button", { name: ROW });
-        if (row.getAttribute("aria-expanded") !== "true") fireEvent.click(row);
-        expect(screen.getByText("1 file · +5 −2")).toBeTruthy();
-      },
-      { timeout: 3_000 },
-    );
-    expect(screen.getByRole("button", { name: /Already verified · 1 file/ })).toBeTruthy();
-  });
-
-  it("leaves a row opened after Verify open when the server's answer arrives", async () => {
-    const other = { ...FINISHED, id: "thr_other", title: "Other thread", displayTitle: "Other thread" };
-    threads = [FINISHED, other];
-    verdicts = { [THREAD_ID]: report(15), thr_other: report(15) };
-    const { backend } = renderInbox();
-    fireEvent.click(await screen.findByRole("button", { name: ROW }));
-    fireEvent.click(await screen.findByRole("button", { name: "Verify" }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: ROW })).toBeNull());
-
-    const otherRow = () => screen.getByRole("button", { name: /^Other thread:/ });
-    fireEvent.click(otherRow());
-    expect(otherRow().getAttribute("aria-expanded")).toBe("true");
-    backend.acknowledge();
-    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
-
-    expect(otherRow().getAttribute("aria-expanded")).toBe("true");
-  });
-
   it("comes back after Later when its new work finishes, without a reload", async () => {
     const inbox = renderInbox();
-    await signOff(inbox, "Later");
+    await signOff(inbox);
 
     await finishAgain(inbox.slot);
 
     expect(await screen.findByRole("button", { name: ROW }, { timeout: 3_000 })).toBeTruthy();
   });
 
-  it.each(["Verify", "Later"] as const)(
-    "still puts the row back when %s fails to store",
-    async (action) => {
-      const { backend } = renderInbox();
-      backend.refuseWrites();
+  it("still puts the row back when Later fails to store", async () => {
+    const { backend } = renderInbox();
+    backend.refuseWrites();
 
-      fireEvent.click(await screen.findByRole("button", { name: ROW }));
-      fireEvent.click(await screen.findByRole("button", { name: action }));
-      await waitFor(() => expect(screen.queryByRole("button", { name: ROW })).toBeNull());
-      backend.acknowledge();
+    await chooseLater(ROW);
+    await waitFor(() => expect(screen.queryByRole("button", { name: ROW })).toBeNull());
+    backend.acknowledge();
 
-      expect(await screen.findByRole("button", { name: ROW })).toBeTruthy();
-    },
-  );
+    expect(await screen.findByRole("button", { name: ROW })).toBeTruthy();
+  });
 
-  it.each(["Verify", "Later"] as const)(
-    "comes back after %s even if the server's row never reaches this client",
-    async (action) => {
-      const { backend, slot } = renderInbox();
-      fireEvent.click(await screen.findByRole("button", { name: ROW }));
-      fireEvent.click(await screen.findByRole("button", { name: action }));
-      await waitFor(() => expect(screen.queryByRole("button", { name: ROW })).toBeNull());
-      const method = action === "Verify" ? backend.rpc.verify : backend.rpc.later;
-      await waitFor(() => expect(method).toHaveBeenCalledOnce());
-      // Offline from here: every read that could replace the prediction fails.
-      backend.failReads();
-      backend.acknowledge();
-      await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
-      expect(screen.queryByRole("button", { name: ROW })).toBeNull();
+  it("comes back after Later even if the server's row never reaches this client", async () => {
+    const { backend, slot } = renderInbox();
+    await chooseLater(ROW);
+    await waitFor(() => expect(screen.queryByRole("button", { name: ROW })).toBeNull());
+    await waitFor(() => expect(backend.rpc.later).toHaveBeenCalledOnce());
+    // Offline from here: every read that could replace the prediction fails.
+    backend.failReads();
+    backend.acknowledge();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(screen.queryByRole("button", { name: ROW })).toBeNull();
 
-      await finishAgain(slot);
+    await finishAgain(slot);
 
-      expect(await screen.findByRole("button", { name: ROW })).toBeTruthy();
-    },
-  );
-
+    expect(await screen.findByRole("button", { name: ROW })).toBeTruthy();
+  });
 });
 
 describe("Inbox: Later on a parent's FYI dated by a folded child's report (#25)", () => {
@@ -418,8 +315,7 @@ describe("Inbox: Later on a parent's FYI dated by a folded child's report (#25)"
     verdicts = { thr_parent: report(15), thr_child: report(10, 500) };
     const { backend, slot } = renderInbox();
 
-    fireEvent.click(await screen.findByRole("button", { name: PARENT_ROW }));
-    fireEvent.click(await screen.findByRole("button", { name: "Later" }));
+    await chooseLater(PARENT_ROW);
     // Before the server has the write: the prediction alone clears it.
     await waitFor(() => expect(backend.rpc.later).toHaveBeenCalledOnce());
     expect(screen.queryByRole("button", { name: PARENT_ROW })).toBeNull();

@@ -1,39 +1,26 @@
 // Feeds the inbox model from the live sidebar: threads, the kinds of their
-// pending interactions, the timing the grace and "stuck" need, evidence per
-// environment, the server's Verifications and Laters, and the classifier's
+// pending interactions, the timing the grace and "stuck" need,
+// the server's Laters, and the classifier's
 // turn-end verdicts.
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  experimental_useRpcKeyedQuery,
   experimental_useSidebarThreads,
   useSdk,
   type PluginSidebarThread,
 } from "@get-bb/plugin-sdk/app";
 import {
-  evidenceFromRows,
-  gitContract,
-  GIT_PLUGIN_ID,
-  pullRequestContract,
-  PR_PLUGIN_ID,
-} from "./evidence.js";
-import {
   deriveInbox,
-  isRunning,
   nextChangeAt,
   summarizePendingInteractions,
   trackRuntime,
-  withChildTurnEnd,
   type InboxSnapshot,
-  type EnvironmentEvidence,
   type InboxView,
   type PendingInteractionSummary,
   type RuntimeTracking,
 } from "./model/index.js";
 import { useChildCompletions } from "./useChildCompletions.js";
-import { useScopedChanges } from "./useScopedChanges.js";
 import { useInboxStart, useSignOffs } from "./useSignOffs.js";
 import { useTurnEnds } from "./useTurnEnds.js";
-import type { TurnEnd } from "../../shared/inbox-turn-end.js";
 
 const NO_TRACKING: RuntimeTracking = {
   running: {},
@@ -45,33 +32,27 @@ export interface InboxViewState {
   ready: boolean;
   view: InboxView;
   threadsById: ReadonlyMap<string, PluginSidebarThread>;
-  /** Reads one thread's Verification and Later until the server's replace a prediction. */
+  /** Reads one thread's Later until the server's replaces a prediction. */
   refreshSignOffs(threadId: string, predictedAt: number): Promise<void>;
 }
 
-export function useInboxView(): InboxViewState {
+export function useInboxView(activeThreadId: string | null): InboxViewState {
   const { status, threads } = experimental_useSidebarThreads();
   const { interactions, interactionsMissing, interactionsWaitingSince } =
     usePendingInteractions(threads);
   const childCompletions = useChildCompletions(threads);
-  // Children dated by their latest turn end, as their own items see them,
-  // so evidence and scoped reads are keyed like the model compares.
-  const visible = useMemo(
-    () =>
-      threads
-        .filter((t) => !t.isHidden && !t.isArchived)
-        .map((t) => withChildTurnEnd(t, { childCompletions })),
-    [threads, childCompletions],
+  const signOffs = useSignOffs(
+    useMemo(
+      () => threads.filter((t) => !t.isHidden && !t.isArchived).map((t) => t.id),
+      [threads],
+    ),
   );
-  const signOffs = useSignOffs(useMemo(() => visible.map((t) => t.id), [visible]));
   const inboxStartedAt = useInboxStart();
   const { turnEnds, waitingSince: turnEndsWaitingSince } = useTurnEnds(
     threads,
     childCompletions,
     inboxStartedAt,
   );
-  const evidence = useEvidence(visible, inboxStartedAt, turnEnds);
-  const scoped = useScopedChanges(visible, signOffs.verifications);
   const [tick, setTick] = useState(0);
 
   // Advance the stop/stuck tracking once per new thread list.
@@ -91,18 +72,18 @@ export function useInboxView(): InboxViewState {
       turnEnds,
       turnEndsWaitingSince,
       runtime,
-      evidence,
-      verifications: signOffs.verifications,
       laters: signOffs.laters,
-      scoped,
+      activeThreadId,
       inboxStartedAt,
       now: Date.now(),
     }),
     // `tick` re-reads the clock when a timed change is due.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [threads, interactions, interactionsMissing, interactionsWaitingSince, childCompletions, turnEnds, turnEndsWaitingSince, runtime, evidence, signOffs, scoped, inboxStartedAt, tick],
+    [threads, interactions, interactionsMissing, interactionsWaitingSince, childCompletions, turnEnds, turnEndsWaitingSince, runtime, signOffs, activeThreadId, inboxStartedAt, tick],
   );
   const view = useMemo(() => deriveInbox(snapshot), [snapshot]);
+
+  useReadOnScreen(activeThreadId, view);
 
   // Re-derive when a grace ends or a wait for a machine turns stuck.
   const wakeAt = nextChangeAt(snapshot);
@@ -127,76 +108,27 @@ export function useInboxView(): InboxViewState {
   };
 }
 
-/** `bb--git status` takes at most this many keys per read. */
-const MAX_EVIDENCE_KEYS = 200;
-
 /**
- * Evidence for the environments of threads that could be Verify or FYI:
- * stopped, not waiting on the human, not folded into a parent (a child that
- * hasn't used the grilling skill), and with work after the Inbox started
- * (none until that start has loaded).
- * Verified threads are read too: their PR checks can turn failing after
- * the Verification. An
- * environment is in the result once both its git status and its pull request
- * have answered (or their read failed), so the model can hold back until then.
+ * A helper's report folds into its parent's item without making the parent
+ * unread in bb, so bb doesn't mark it read while the human looks at that very
+ * thread. Do it here, or the item waits for them to open it again.
  */
-function useEvidence(
-  visible: readonly PluginSidebarThread[],
-  inboxStartedAt: number | null,
-  turnEnds: Readonly<Record<string, TurnEnd | null>>,
-): Readonly<Record<string, EnvironmentEvidence>> {
-  const keys = useMemo(() => {
-    const visibleIds = new Set(visible.map((t) => t.id));
-    const candidates = visible
-      .filter(
-        (t) =>
-          t.environment?.id &&
-          // A child without a pending interaction folds into its parent's
-          // item, so its own evidence is never shown, unless it grills the
-          // human: then its finished work is its own item (ADR 0008).
-          (!(t.parentThreadId && visibleIds.has(t.parentThreadId)) ||
-            turnEnds[t.id]?.grilling === true) &&
-          !isRunning(t) &&
-          !t.hasPendingInteraction &&
-          inboxStartedAt !== null &&
-          t.latestAttentionAt > inboxStartedAt,
-      )
-      .sort((a, b) => b.latestAttentionAt - a.latestAttentionAt);
-    const ids = new Set<string>();
-    for (const thread of candidates) {
-      if (ids.size >= MAX_EVIDENCE_KEYS) break;
-      ids.add(thread.environment!.id!);
-    }
-    return [...ids].sort();
-  }, [visible, inboxStartedAt, turnEnds]);
-  const keysId = keys.join(",");
-  const stableKeys = useMemo(() => keys, [keysId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const git = experimental_useRpcKeyedQuery({
-    pluginId: GIT_PLUGIN_ID,
-    contract: gitContract,
-    method: "status",
-    keys: stableKeys,
-  });
-  const prs = experimental_useRpcKeyedQuery({
-    pluginId: PR_PLUGIN_ID,
-    contract: pullRequestContract,
-    method: "pullRequests",
-    keys: stableKeys,
-  });
-  return useMemo(() => {
-    const result: Record<string, EnvironmentEvidence> = {};
-    for (const id of stableKeys) {
-      const gitRow = git.data?.[id];
-      const prRow = prs.data?.[id];
-      const gitKnown = gitRow !== undefined || git.error !== null;
-      const prKnown = prRow !== undefined || prs.error !== null;
-      if (gitKnown && prKnown) {
-        result[id] = evidenceFromRows(gitRow ?? null, prRow ?? null);
-      }
-    }
-    return result;
-  }, [stableKeys, git.data, git.error, prs.data, prs.error]);
+function useReadOnScreen(activeThreadId: string | null, view: InboxView): void {
+  const sdk = useSdk();
+  const item = view.newForYou.find((entry) => entry.threadId === activeThreadId);
+  const newsAt = item?.tier === "fyi" && item.news ? item.attentionAt : null;
+  useEffect(() => {
+    if (activeThreadId === null || newsAt === null) return;
+    const read = () => {
+      if (document.visibilityState !== "visible") return;
+      void sdk.threads.markRead({ threadId: activeThreadId }).catch(() => {
+        // Opening the row marks it read too.
+      });
+    };
+    read();
+    document.addEventListener("visibilitychange", read);
+    return () => document.removeEventListener("visibilitychange", read);
+  }, [sdk, activeThreadId, newsAt]);
 }
 
 /**

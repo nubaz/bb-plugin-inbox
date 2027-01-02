@@ -111,13 +111,8 @@ function renderInbox(
       }),
       setPreference: (input: unknown) => input,
       inboxStart: () => ({ startedAt: 0 }),
-      verifications: none,
       laters: none,
       turnEnds: none,
-      status: (input: unknown) =>
-        Object.fromEntries(keysOf(input).map((key) => [key, { outcome: "not_applicable" }])),
-      pullRequests: (input: unknown) =>
-        Object.fromEntries(keysOf(input).map((key) => [key, { outcome: "absent" }])),
     },
     sdk: {
       threads: {

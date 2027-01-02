@@ -1,12 +1,7 @@
-// Verifications and Laters in the plugin's own SQLite database: the latest of
-// each per thread.
+// Laters in the plugin's own SQLite database: the latest per thread. The
+// verifications table is from before ADR 0011 and no longer read.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import {
-  diffBaseSchema,
-  prChecksStateSchema,
-  type Later,
-  type Verification,
-} from "../../shared/inbox-verification.js";
+import type { Later } from "../../shared/inbox-verification.js";
 
 type Database = ReturnType<BbPluginApi["storage"]["database"]>;
 
@@ -25,14 +20,6 @@ const MIGRATIONS = [
     client TEXT NOT NULL
   )`,
 ];
-
-interface VerificationRow {
-  thread_id: string;
-  verified_at: number;
-  client: string;
-  diff_base: string | null;
-  pr_checks_state: string | null;
-}
 
 interface LaterRow {
   thread_id: string;
@@ -54,21 +41,6 @@ export function createSignOffStore(bb: BbPluginApi) {
     return Array.from({ length: count }, () => "?").join(",");
   }
 
-  function readVerifications(
-    threadIds: readonly string[],
-  ): Record<string, Verification | null> {
-    const result: Record<string, Verification | null> = {};
-    for (const id of threadIds) result[id] = null;
-    if (threadIds.length === 0) return result;
-    const rows = open()
-      .prepare(
-        `SELECT * FROM verifications WHERE thread_id IN (${placeholders(threadIds.length)})`,
-      )
-      .all(...threadIds) as VerificationRow[];
-    for (const row of rows) result[row.thread_id] = toVerification(row);
-    return result;
-  }
-
   function readLaters(threadIds: readonly string[]): Record<string, Later | null> {
     const result: Record<string, Later | null> = {};
     for (const id of threadIds) result[id] = null;
@@ -88,26 +60,6 @@ export function createSignOffStore(bb: BbPluginApi) {
     return result;
   }
 
-  function writeVerification(verification: Verification): void {
-    open()
-      .prepare(
-        `INSERT INTO verifications (thread_id, verified_at, client, diff_base, pr_checks_state)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT (thread_id) DO UPDATE SET
-           verified_at = excluded.verified_at,
-           client = excluded.client,
-           diff_base = excluded.diff_base,
-           pr_checks_state = excluded.pr_checks_state`,
-      )
-      .run(
-        verification.threadId,
-        verification.verifiedAt,
-        verification.client,
-        verification.diffBase ? JSON.stringify(verification.diffBase) : null,
-        verification.prChecksState,
-      );
-  }
-
   function writeLater(later: Later): void {
     open()
       .prepare(
@@ -119,19 +71,9 @@ export function createSignOffStore(bb: BbPluginApi) {
       .run(later.threadId, later.laterAt, later.client);
   }
 
-  return { readVerifications, readLaters, writeVerification, writeLater };
-}
+  function deleteLater(threadId: string): void {
+    open().prepare(`DELETE FROM laters WHERE thread_id = ?`).run(threadId);
+  }
 
-function toVerification(row: VerificationRow): Verification {
-  const diffBase = row.diff_base
-    ? diffBaseSchema.safeParse(JSON.parse(row.diff_base))
-    : null;
-  const prChecksState = prChecksStateSchema.safeParse(row.pr_checks_state);
-  return {
-    threadId: row.thread_id,
-    verifiedAt: row.verified_at,
-    client: row.client,
-    diffBase: diffBase?.success ? diffBase.data : null,
-    prChecksState: prChecksState.success ? prChecksState.data : null,
-  };
+  return { readLaters, writeLater, deleteLater };
 }

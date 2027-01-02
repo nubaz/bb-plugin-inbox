@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { Later } from "../../../shared/inbox-verification.js";
 import { deriveInbox } from "./index.js";
 import {
-  DIFF,
-  environment,
   makeSidebarThread,
   QUESTION,
   snapshot,
@@ -17,7 +15,6 @@ describe("deriveInbox: Later", () => {
   const threads = [
     makeSidebarThread({
       id: "thr_v",
-      environment: environment("env_a"),
       latestAttentionAt: 100,
     }),
     makeSidebarThread({
@@ -33,7 +30,6 @@ describe("deriveInbox: Later", () => {
       snapshot({
         threads,
         interactions: { thr_ask: QUESTION },
-        evidence: { env_a: DIFF },
         laters: Object.fromEntries(
           threads.map((t) => [t.id, later(t.id, laterAt)]),
         ),
@@ -59,35 +55,16 @@ describe("deriveInbox: Later", () => {
         threads: [
           makeSidebarThread({
             id: "thr_v",
-            environment: environment("env_a"),
             latestAttentionAt: 130,
           }),
         ],
-        evidence: { env_a: DIFF },
         laters: { thr_v: later("thr_v", 120) },
       }),
     );
-    expect(view.newForYou).toMatchObject([{ threadId: "thr_v", tier: "verify" }]);
+    expect(view.newForYou).toMatchObject([{ threadId: "thr_v", tier: "fyi" }]);
     expect(view.later).toEqual([]);
     expect(all(99).newForYou).toHaveLength(4);
     expect(all(99).later).toEqual([]);
   });
 
-  it("doesn't verify: a Later item that comes back still needs a Verification", () => {
-    const view = deriveInbox(
-      snapshot({
-        threads: [
-          makeSidebarThread({
-            id: "thr_v",
-            environment: environment("env_a"),
-            latestAttentionAt: 130,
-            lastReadAt: 130,
-          }),
-        ],
-        evidence: { env_a: DIFF },
-        laters: { thr_v: later("thr_v", 120) },
-      }),
-    );
-    expect(view.seen).toMatchObject([{ threadId: "thr_v", tier: "verify" }]);
-  });
 });

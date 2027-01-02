@@ -8,8 +8,6 @@ import {
 import type { PendingInteractionSummary } from "./blocked.js";
 import { CLASSIFY_GRACE_MS } from "./turn-end.js";
 import {
-  DIFF,
-  environment,
   makeSidebarThread,
   NOW,
   QUESTION,
@@ -64,35 +62,15 @@ describe("deriveInbox: a turn that ends with a plain-text question (#15)", () =>
     expect(view.tabCount).toBe(1);
   });
 
-  it("puts a question ahead of finished work with a diff, which it would otherwise be Verify", () => {
-    const thread = finished({ environment: environment("env_1") });
+  it("puts a question ahead of finished work", () => {
+    const thread = finished();
     const view = deriveInbox(
       snapshot({
         threads: [thread],
-        evidence: { env_1: DIFF },
         turnEnds: { thr_top: verdictFor(thread, "question") },
       }),
     );
-    expect(rows(view)).toMatchObject([{ tier: "blocked", word: "answer", evidence: null }]);
-  });
-
-  it("leaves an ordinary report as it was: FYI, or Verify with evidence", () => {
-    const plain = finished({ id: "thr_plain" });
-    const withDiff = finished({ id: "thr_diff", environment: environment("env_1") });
-    const view = deriveInbox(
-      snapshot({
-        threads: [plain, withDiff],
-        evidence: { env_1: DIFF },
-        turnEnds: {
-          thr_plain: verdictFor(plain, "report"),
-          thr_diff: verdictFor(withDiff, "report"),
-        },
-      }),
-    );
-    expect(rows(view)).toMatchObject([
-      { threadId: "thr_diff", tier: "verify", word: "verify" },
-      { threadId: "thr_plain", tier: "fyi", word: "fyi" },
-    ]);
+    expect(rows(view)).toMatchObject([{ tier: "blocked", word: "answer" }]);
   });
 
   it("lets a pending question form, plan or permission keep its own word over the verdict", () => {
@@ -170,11 +148,11 @@ describe("deriveInbox: a turn that ends with a plain-text question (#15)", () =>
     expect(rows(deriveInbox(waiting))).toEqual([]);
     expect(nextChangeAt(waiting)).toBe(NOW + 20_000);
 
-    const old = finished({ latestAttentionAt: NOW - 60_000, environment: environment("env_1") });
+    const old = finished({ latestAttentionAt: NOW - 60_000 });
     const view = deriveInbox(
-      snapshot({ threads: [old], turnEnds: {}, evidence: { env_1: DIFF } }),
+      snapshot({ threads: [old], turnEnds: {} }),
     );
-    expect(rows(view)).toMatchObject([{ threadId: "thr_top", tier: "verify" }]);
+    expect(rows(view)).toMatchObject([{ threadId: "thr_top", tier: "fyi" }]);
   });
 
   it("gives a read opened long after the turn its own grace, so a reload never flashes FYI", () => {
@@ -224,26 +202,6 @@ describe("deriveInbox: a turn that ends with a plain-text question (#15)", () =>
       }),
     );
     expect(rows(loadingStart)).toEqual([]);
-  });
-
-  it("doesn't ask again about a turn the human already verified", () => {
-    const thread = finished();
-    const view = deriveInbox(
-      snapshot({
-        threads: [thread],
-        turnEnds: { thr_top: verdictFor(thread, "question") },
-        verifications: {
-          thr_top: {
-            threadId: "thr_top",
-            verifiedAt: thread.latestAttentionAt + 1,
-            client: "phone",
-            diffBase: null,
-            prChecksState: null,
-          },
-        },
-      }),
-    );
-    expect(rows(view)).toEqual([]);
   });
 
   it("never shows a hidden or archived thread, such as a classifier helper", () => {

@@ -37,14 +37,13 @@ const pin = JSON.parse(readFileSync(pinPath, "utf8"));
 const FORK_MANIFEST = {
   name: "bb-plugin-agent-inbox",
   description:
-    "Puts every agent thread that needs you in one tab: questions to answer, failed runs, and finished work to verify.",
+    "Puts every agent thread that needs you in one tab: questions to answer, failed runs, and finished work to look at.",
   bb: {
     name: "Agent Inbox",
     description:
-      "Puts every agent thread that needs you in one tab: questions to answer, failed runs, and finished work to verify.",
+      "Puts every agent thread that needs you in one tab: questions to answer, failed runs, and finished work to look at.",
   },
   scripts: { build: "bb plugin build ." },
-  dependencies: { diff: "^8.0.2" },
 };
 
 // Fork-owned sources tsconfig.json includes besides upstream's.

@@ -3,7 +3,7 @@
 // The classifier's verdicts through the real route: the sidebar threads, the
 // keyed `turnEnds` rpc, its server refresh by tag, the child completion
 // events, and the rows the Inbox tab draws (#15).
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PluginSidebarThread, PluginThreadListProps } from "@get-bb/plugin-sdk/app";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
@@ -119,7 +119,6 @@ interface Options {
 function renderInbox(threads: PluginSidebarThread[], options: Options = {}) {
   const verdicts = { ...options.verdicts };
   const turnEndKeys: string[][] = [];
-  const statusKeys: string[] = [];
   const none = (input: unknown) =>
     Object.fromEntries(keysOf(input).map((key) => [key, null]));
   const slot = renderSlot(registration, props(), {
@@ -137,7 +136,6 @@ function renderInbox(threads: PluginSidebarThread[], options: Options = {}) {
       }),
       setPreference: (input: unknown) => input,
       inboxStart: () => ({ startedAt: START }),
-      verifications: none,
       laters: none,
       turnEnds: (input: unknown) => {
         turnEndKeys.push(keysOf(input));
@@ -149,14 +147,6 @@ function renderInbox(threads: PluginSidebarThread[], options: Options = {}) {
             .map((key) => [key, verdicts[key] ?? null]),
         );
       },
-      status: (input: unknown) => (
-        statusKeys.push(...keysOf(input)),
-        Object.fromEntries(
-          keysOf(input).map((key) => [key, { outcome: "not_applicable" }]),
-        )
-      ),
-      pullRequests: (input: unknown) =>
-        Object.fromEntries(keysOf(input).map((key) => [key, { outcome: "absent" }])),
     },
     sdk: {
       threads: {
@@ -177,7 +167,7 @@ function renderInbox(threads: PluginSidebarThread[], options: Options = {}) {
       },
     },
   });
-  return { slot, verdicts, turnEndKeys, statusKeys };
+  return { slot, verdicts, turnEndKeys };
 }
 
 afterEach(() => {
@@ -192,8 +182,8 @@ describe("Inbox: turn-end verdicts through the keyed rpc (#15)", () => {
     const { turnEndKeys } = renderInbox([top()], {
       verdicts: { thr_top: verdict({ verdict: "question", turnKey: JUST_ENDED }) },
     });
-    fireEvent.click(await screen.findByRole("button", { name: "Pick a database: answer" }));
-    await screen.findByText("Ended its turn with a question for you");
+    const row = await screen.findByRole("button", { name: "Pick a database: answer" });
+    expect(row.title).toBe("Ended its turn with a question for you");
     expect(turnEndKeys.flat()).toContain("thr_top");
   });
 
@@ -276,7 +266,7 @@ describe("Inbox: turn-end verdicts through the keyed rpc (#15)", () => {
     expect(turnEndKeys.flat()).not.toContain("thr_old");
   });
 
-  it("gives a child that asks in plain text its own row naming its parent, matched by its turn/completed time", async () => {
+  it("gives a child that asks in plain text its own row, matched by its turn/completed time", async () => {
     setPreferencesMirrorStorageForTest(null);
     const ended = JUST_ENDED;
     renderInbox([PARENT, child("thr_ask", "Name the flag", { updatedAt: ended + 2 })], {
@@ -285,15 +275,13 @@ describe("Inbox: turn-end verdicts through the keyed rpc (#15)", () => {
         thr_ask: verdict({ verdict: "question", turnKey: START - 10, completedAt: ended }),
       },
     });
-    fireEvent.click(await screen.findByRole("button", { name: "Name the flag: answer" }));
-    await screen.findByText("Its own item: it asks you in plain text");
-    expect(document.querySelector("[data-inbox-parent]")?.textContent).toBe("FromBuild billing");
+    await screen.findByRole("button", { name: "Name the flag: answer" });
   });
 
-  it("gives a grilling child's report its own FYI row and reads its own environment's evidence", async () => {
+  it("gives a grilling child's report its own FYI row", async () => {
     setPreferencesMirrorStorageForTest(null);
     const ended = JUST_ENDED;
-    const { statusKeys } = renderInbox(
+    renderInbox(
       [
         { ...PARENT, status: "idle" },
         child("thr_grill", "Grill: pricing", { updatedAt: ended + 2, environment: env("env_grill") }),
@@ -307,13 +295,10 @@ describe("Inbox: turn-end verdicts through the keyed rpc (#15)", () => {
         },
       },
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Grill: pricing: fyi" }));
-    await screen.findByText("Its own item: it grills you with the grilling skill");
+    await screen.findByRole("button", { name: "Grill: pricing: fyi" });
     // The report child still folds into its parent.
     await screen.findByRole("button", { name: "Build billing: fyi" });
     expect(screen.queryByRole("button", { name: /^Research: Stripe: / })).toBeNull();
-    expect(statusKeys).toContain("env_grill");
-    expect(statusKeys).not.toContain("env_research");
   });
 });
 

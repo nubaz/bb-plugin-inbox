@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PluginSidebarThread, PluginThreadListProps } from "@get-bb/plugin-sdk/app";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
@@ -47,18 +47,6 @@ const interaction = (threadId: string, payload: Record<string, unknown>) => ({
   turnId: "turn_1",
   payload,
 });
-const QUESTION_PAYLOAD = {
-  kind: "user_question",
-  questions: [
-    {
-      id: "q1",
-      prompt: "Monthly or yearly?",
-      allowFreeText: true,
-      multiSelect: false,
-      required: true,
-    },
-  ],
-};
 const PERMISSION_PAYLOAD = {
   kind: "approval",
   availableDecisions: ["allow_once", "deny"],
@@ -92,7 +80,6 @@ function renderInbox(
     return (at == null ? [] : [{ type: "turn/completed", createdAt: at }]) as never;
   });
   const keysOf = (input: unknown) => (input as { keys: string[] }).keys;
-  const statusKeys: string[] = [];
   const none = (input: unknown) =>
     Object.fromEntries(keysOf(input).map((key) => [key, null]));
   const slot = renderSlot(registration, { ...props(), activeThreadId }, {
@@ -107,17 +94,9 @@ function renderInbox(
       }),
       setPreference: (input: unknown) => input,
       inboxStart: () => ({ startedAt: 0 }),
-      verifications: none,
       laters: none,
       // No turn-end verdicts stored: every finished turn is a report.
       turnEnds: none,
-      status: (input: unknown) => (
-        statusKeys.push(...keysOf(input)),
-        Object.fromEntries(
-          keysOf(input).map((key) => [key, { outcome: "not_applicable" }]),
-        )),
-      pullRequests: (input: unknown) =>
-        Object.fromEntries(keysOf(input).map((key) => [key, { outcome: "absent" }])),
     },
     sdk: {
       threads: {
@@ -133,7 +112,7 @@ function renderInbox(
       },
     },
   });
-  return { slot, output, statusKeys, listEvents, markRead };
+  return { slot, output, listEvents, markRead };
 }
 
 afterEach(() => {
@@ -142,65 +121,43 @@ afterEach(() => {
   setPreferencesMirrorStorageForTest(undefined);
 });
 
-describe("Inbox: child Audience on the opened row", () => {
-  it("says which parent a child's own item belongs to, and why it got one", async () => {
+describe("Inbox: a child's news on its parent's row", () => {
+  it("folds children's reports into the parent's row, never their own rows, and opens the parent", async () => {
     setPreferencesMirrorStorageForTest(null);
-    renderInbox(
-      [
-        { ...PARENT, status: "active" },
-        child("thr_q", "Grill: pricing", { hasPendingInteraction: true }),
-      ],
-      { thr_q: QUESTION_PAYLOAD },
-    );
-
-    fireEvent.click(await screen.findByRole("button", { name: "Grill: pricing: answer" }));
-    await screen.findByText("Asks: Monthly or yearly?");
-    expect(document.querySelector("[data-inbox-parent]")?.textContent).toBe(
-      "FromBuild billing",
-    );
-    expect(
-      screen.getByText("Its own item: it asks you through a question form"),
-    ).toBeTruthy();
-  });
-
-  it("lists folded children on the parent's item with each report, never as their own rows", async () => {
-    setPreferencesMirrorStorageForTest(null);
-    const { slot, output } = renderInbox([
+    const { slot, markRead } = renderInbox([
       PARENT,
       child("thr_r1", "Research: Stripe"),
       child("thr_r2", "Research: Paddle"),
     ]);
-
     const row = await screen.findByRole("button", { name: "Build billing: fyi" });
     expect(screen.queryByRole("button", { name: /^Research/ })).toBeNull();
-    expect(output).not.toHaveBeenCalled();
+    expect(row.title).toBe("2 helpers reported");
 
     fireEvent.click(row);
-    await screen.findByText("2 helpers reported");
-    const helpers = screen.getByRole("list", { name: "Helpers" });
-    await within(helpers).findByText("Report from thr_r1");
-    expect(within(helpers).getByText("Report from thr_r2")).toBeTruthy();
-
-    fireEvent.click(
-      within(helpers).getByRole("button", { name: "Research: Paddle: reported" }),
-    );
+    expect(markRead).toHaveBeenCalledWith({ threadId: "thr_parent" });
     expect(slot.inspection.navigateCalls).toEqual([
-      { method: "toThread", threadId: "thr_r2" },
+      { method: "toThread", threadId: "thr_parent" },
     ]);
   });
 
-  it("opening report two explicitly marks an already-active parent read, even though navigation stays on the same thread", async () => {
+  it("marks the parent read by itself when a report folds into the thread on screen", async () => {
     setPreferencesMirrorStorageForTest(null);
     const { markRead, slot } = renderInbox([
       { ...PARENT, lastReadAt: 70 }, // Opened after report one at 60.
       child("thr_r1", "Research: Stripe", { latestAttentionAt: 1, updatedAt: 101 }),
     ], {}, { thr_r1: 100 }, "thr_parent");
-    fireEvent.click(await screen.findByRole("button", { name: "Build billing: fyi" }));
-    await screen.findByText("Report from thr_r1");
+    await waitFor(() => expect(markRead).toHaveBeenCalledWith({ threadId: "thr_parent" }));
+    expect(slot.inspection.navigateCalls).toEqual([]);
+  });
+
+  it("leaves it new when another thread is on screen", async () => {
+    setPreferencesMirrorStorageForTest(null);
+    const { markRead } = renderInbox([
+      { ...PARENT, lastReadAt: 70 },
+      child("thr_r1", "Research: Stripe", { latestAttentionAt: 1, updatedAt: 101 }),
+    ], {}, { thr_r1: 100 }, "thr_elsewhere");
+    await screen.findByRole("button", { name: "Build billing: fyi" });
     expect(markRead).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Open" }));
-    expect(markRead).toHaveBeenCalledWith({ threadId: "thr_parent" });
-    expect(slot.inspection.navigateCalls).toEqual([{ method: "toThread", threadId: "thr_parent" }]);
   });
 
   it("reads authoritative completion events for child reports, never treating a newer sidebar updatedAt as a finish", async () => {
@@ -210,55 +167,27 @@ describe("Inbox: child Audience on the opened row", () => {
       child("thr_r1", "Research: Stripe", { latestAttentionAt: 1, updatedAt: 150 }),
       child("thr_r2", "Renamed old research", { latestAttentionAt: 1, updatedAt: 200 }),
     ], {}, { thr_r1: 100, thr_r2: 1 });
-    fireEvent.click(await screen.findByRole("button", { name: "Build billing: fyi" }));
-    await screen.findByText("Report from thr_r1");
-    expect(screen.queryByRole("button", { name: "Renamed old research: reported" })).toBeNull();
+    const row = await screen.findByRole("button", { name: "Build billing: fyi" });
+    await waitFor(() => expect(row.title).toBe("1 helper reported"));
     expect(listEvents).toHaveBeenCalledWith(expect.objectContaining({
       threadId: "thr_r1", types: ["turn/completed"], order: "desc", limit: "1",
     }));
     expect(listEvents).not.toHaveBeenCalledWith(expect.objectContaining({ threadId: "thr_parent" }));
   });
 
-  it("reads evidence for the parent's environment, never for a folded child's own", async () => {
-    setPreferencesMirrorStorageForTest(null);
-    const env = (id: string) => ({
-      id,
-      name: id,
-      branchName: id,
-      path: `/work/${id}`,
-      isWorktree: true,
-      providerId: null,
-      workspaceDisplayKind: null,
-    });
-    const { statusKeys } = renderInbox([
-      { ...PARENT, environment: env("env_parent"), lastReadAt: 0 },
-      child("thr_r1", "Research: Stripe", { environment: env("env_child") }),
-    ]);
-
-    await screen.findByRole("button", { name: "Build billing: fyi" });
-    expect(statusKeys).toContain("env_parent");
-    expect(statusKeys).not.toContain("env_child");
-  });
-
-  it("asks to approve on the parent once it stopped, with Open helper going to the waiting child", async () => {
+  it("opens the waiting helper when the parent's row asks to approve", async () => {
     setPreferencesMirrorStorageForTest(null);
     const { slot, markRead } = renderInbox(
       [PARENT, child("thr_perm", "Run migrations", { hasPendingInteraction: true })],
       { thr_perm: PERMISSION_PAYLOAD },
     );
-
-    fireEvent.click(await screen.findByRole("button", { name: "Build billing: approve" }));
-    await screen.findByText("A helper waits on you: Wants to run npm run migrate");
-    expect(screen.getAllByText(/npm run migrate/)).toHaveLength(1);
-    expect(
-      screen.getByRole("button", { name: "Run migrations: approve" }),
-    ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Answer" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open helper" }));
+    const row = await screen.findByRole("button", { name: "Build billing: approve" });
+    expect(row.title).toBe("A helper waits on you: Wants to run npm run migrate");
+    fireEvent.click(row);
     expect(slot.inspection.navigateCalls).toEqual([
       { method: "toThread", threadId: "thr_perm" },
     ]);
-    expect(markRead).not.toHaveBeenCalled();
+    expect(markRead).not.toHaveBeenCalledWith({ threadId: "thr_parent" });
   });
 });
 

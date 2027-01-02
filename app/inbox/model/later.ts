@@ -1,4 +1,4 @@
-// Later: put away without verifying, until the thread has something new.
+// Later: put away until the thread has something new.
 import type { Later } from "../../../shared/inbox-verification.js";
 import type { InboxItem } from "./types.js";
 

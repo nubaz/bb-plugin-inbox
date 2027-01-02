@@ -1,4 +1,4 @@
-// Verifications and Laters from the plugin's server, kept current across
+// Laters from the plugin's server, kept current across
 // clients: the server invalidates a thread's reads on every write.
 import { useEffect, useMemo, useRef } from "react";
 import {
@@ -9,7 +9,6 @@ import {
 import {
   verificationRpcContract,
   type Later,
-  type Verification,
 } from "../../shared/inbox-verification.js";
 import { currentClient } from "./client-name.js";
 
@@ -20,23 +19,17 @@ import { currentClient } from "./client-name.js";
 const RELEASE_RETRY_MS = [50, 100, 200, 400, 800, 1_600, 3_200, 6_400, 12_800];
 
 export interface SignOffs {
-  verifications: Readonly<Record<string, Verification>>;
   laters: Readonly<Record<string, Later>>;
-  /** Both reads have answered at least once. */
+  /** The read has answered at least once. */
   loaded: boolean;
   /**
-   * Reads one thread's Verification and Later again, until the server's rows
-   * have replaced this client's prediction, dated `predictedAt`.
+   * Reads one thread's Later again, until the server's row
+   * has replaced this client's prediction, dated `predictedAt`.
    */
   refresh(threadId: string, predictedAt: number): Promise<void>;
 }
 
 export function useSignOffs(threadIds: readonly string[]): SignOffs {
-  const verifications = experimental_useRpcKeyedQuery({
-    contract: verificationRpcContract,
-    method: "verifications",
-    keys: threadIds,
-  });
   const laters = experimental_useRpcKeyedQuery({
     contract: verificationRpcContract,
     method: "laters",
@@ -44,41 +37,29 @@ export function useSignOffs(threadIds: readonly string[]): SignOffs {
   });
   // Latched: a new thread's missing row mustn't blank the whole Inbox.
   const loadedRef = useRef(false);
-  if (!verifications.isLoading && !laters.isLoading) loadedRef.current = true;
+  if (!laters.isLoading) loadedRef.current = true;
   const loaded = loadedRef.current;
-  const { refetchKeys: refetchVerifications } = verifications;
   const { refetchKeys: refetchLaters } = laters;
-  const rowsRef = useRef({ verifications: verifications.data, laters: laters.data });
+  const rowsRef = useRef(laters.data);
   useEffect(() => {
-    rowsRef.current = { verifications: verifications.data, laters: laters.data };
-  }, [verifications.data, laters.data]);
+    rowsRef.current = laters.data;
+  }, [laters.data]);
   return useMemo(
     () => ({
-      verifications: present(verifications.data),
       laters: present(laters.data),
       loaded,
       // A read only releases a prediction if it started after the write was
       // acknowledged. The server's own refresh usually starts before that, and
-      // asking again while it's in flight just joins it, so keep reading: the
-      // server's Verification carries the diff base that scopes a return.
+      // asking again while it's in flight just joins it, so keep reading.
       async refresh(threadId, predictedAt) {
         for (const wait of [0, ...RELEASE_RETRY_MS]) {
           if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-          await Promise.all([
-            refetchVerifications([threadId]),
-            refetchLaters([threadId]),
-          ]);
-          const rows = rowsRef.current;
-          if (
-            rows.verifications?.[threadId]?.verifiedAt !== predictedAt &&
-            rows.laters?.[threadId]?.laterAt !== predictedAt
-          ) {
-            return;
-          }
+          await refetchLaters([threadId]);
+          if (rowsRef.current?.[threadId]?.laterAt !== predictedAt) return;
         }
       },
     }),
-    [verifications.data, laters.data, loaded, refetchVerifications, refetchLaters],
+    [laters.data, loaded, refetchLaters],
   );
 }
 
@@ -107,15 +88,15 @@ export interface SignOffActions {
    * `coveredAt` is the latest attention the row showed; any newer work
    * brings the thread back even if the server's row never arrives here.
    */
-  verify(threadId: string, coveredAt: number): Promise<void>;
   later(threadId: string, coveredAt: number): Promise<void>;
+  unlater(threadId: string): Promise<void>;
 }
 
 /**
- * Verify and Later, predicted at once. The prediction covers only the work
+ * Later and its undo, predicted at once. The prediction covers only the work
  * the row showed, dated at its attention, never future work: the server's row
  * can be slow to replace it, or never arrive (#25). `refresh` then reads the
- * thread's sign-offs until the server's rows replace it.
+ * thread's Later until the server's row replaces it.
  */
 export function useSignOffActions(
   refresh: (threadId: string, predictedAt: number) => Promise<void>,
@@ -123,19 +104,6 @@ export function useSignOffActions(
   // Read by the optimistic updates, which only get the write's input.
   const coveredRef = useRef(new Map<string, number>());
   const covered = (threadId: string) => coveredRef.current.get(threadId) ?? 0;
-  const verify = experimental_useRpcMutation({
-    contract: verificationRpcContract,
-    method: "verify",
-    optimistic: ({ threadId, client }, cache) => {
-      cache.updateKey("verifications", threadId, () => ({
-        threadId,
-        verifiedAt: covered(threadId),
-        client,
-        diffBase: null,
-        prChecksState: null,
-      }));
-    },
-  });
   const later = experimental_useRpcMutation({
     contract: verificationRpcContract,
     method: "later",
@@ -147,19 +115,24 @@ export function useSignOffActions(
       }));
     },
   });
+  const unlater = experimental_useRpcMutation({
+    contract: verificationRpcContract,
+    method: "unlater",
+    optimistic: ({ threadId }, cache) => {
+      cache.updateKey("laters", threadId, () => null);
+    },
+  });
   return useMemo(
     () => ({
-      async verify(threadId, coveredAt) {
-        coveredRef.current.set(threadId, coveredAt);
-        await verify.mutate({ threadId, client: currentClient() });
-        void refresh(threadId, coveredAt);
-      },
       async later(threadId, coveredAt) {
         coveredRef.current.set(threadId, coveredAt);
         await later.mutate({ threadId, client: currentClient() });
         void refresh(threadId, coveredAt);
       },
+      async unlater(threadId) {
+        await unlater.mutate({ threadId });
+      },
     }),
-    [verify.mutate, later.mutate, refresh],
+    [later.mutate, unlater.mutate, refresh],
   );
 }

@@ -41,7 +41,7 @@ export function InboxTabs({
   const [tab, setTab] = useAtom(activeTabAtom);
   const [searchText, setSearchText] = useAtom(searchTextAtom);
   const searching = searchText !== null;
-  const inbox = useInboxView();
+  const inbox = useInboxView(activeThreadId);
   return (
     <div
       data-inbox-tabs=""

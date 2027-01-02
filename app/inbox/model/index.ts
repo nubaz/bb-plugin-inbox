@@ -7,14 +7,12 @@ import { audience } from "./audience.js";
 import { blocked } from "./blocked.js";
 import { broken, stuck, stuckDeadlines } from "./broken.js";
 import { withChildTurnEnd } from "./child-attention.js";
-import { comingBack } from "./coming-back.js";
 import { fyi } from "./fyi.js";
 import { isLater } from "./later.js";
 import { graceDeadlines, running, settling } from "./running.js";
 import { markedUnread } from "./marked-unread.js";
 import { sinceStart } from "./since-start.js";
 import { asks, classifyDeadlines } from "./turn-end.js";
-import { verify } from "./verify.js";
 import {
   TIER_ORDER,
   type InboxItem,
@@ -48,22 +46,6 @@ export {
   type TurnEndState,
 } from "./turn-end.js";
 export {
-  scopeChanges,
-  scopeTarget,
-  type ChangedFile,
-  type ComingBack,
-  type ScopedChanges,
-} from "./coming-back.js";
-export {
-  evidenceOf,
-  hasEvidence,
-  isVerified,
-  NO_EVIDENCE,
-  type DiffStat,
-  type EnvironmentEvidence,
-  type PullRequestEvidence,
-} from "./verify.js";
-export {
   isRunning,
   STOP_GRACE_MS,
   trackRuntime,
@@ -82,8 +64,6 @@ const THREAD_RULES: readonly ThreadRule[] = [
   settling,
   asks,
   sinceStart,
-  comingBack,
-  verify,
   fyi,
 ];
 
@@ -124,12 +104,10 @@ export function deriveInbox(snapshot: InboxSnapshot): InboxView {
         settling: outcome.settling,
       });
     } else if (outcome.kind === "item") {
-      const { evidence = null, ...need } = outcome.need;
       items.push({
         threadId: thread.id,
         title: thread.displayTitle,
-        ...need,
-        evidence,
+        ...outcome.need,
         attentionAt: thread.latestAttentionAt,
       });
     }

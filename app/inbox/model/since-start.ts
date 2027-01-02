@@ -1,5 +1,5 @@
-// Verify and FYI only cover work finished after the Inbox started (ADR 0010),
-// so old threads with leftover diffs don't arrive as a day-one backlog.
+// FYI only covers work finished after the Inbox started (ADR 0010),
+// so old threads don't arrive as a day-one backlog.
 // Runs after the Blocked on you and Broken rules, which it leaves alone.
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import type { InboxSnapshot, Outcome } from "./types.js";

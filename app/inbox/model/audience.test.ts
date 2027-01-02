@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Verification } from "../../../shared/inbox-verification.js";
 import { deriveInbox, type InboxView } from "./index.js";
 import type { PendingInteractionSummary } from "./blocked.js";
 import {
-  DIFF,
-  environment,
   makeSidebarThread,
   NOW,
   QUESTION,
@@ -162,21 +159,19 @@ describe("deriveInbox: Audience, a child that answers to its parent folds in", (
     expect(view.tabCount).toBe(1);
   });
 
-  it("shows a folded child's report on the parent's own Verify item, keeping its evidence", () => {
+  it("shows a folded child's report on the parent's own item", () => {
     const view = deriveInbox(
       snapshot({
         threads: [
-          parent({ environment: environment("env_p"), latestAttentionAt: 150, lastReadAt: 0 }),
+          parent({ latestAttentionAt: 150, lastReadAt: 0 }),
           child("thr_r"),
         ],
-        evidence: { env_p: DIFF },
       }),
     );
     expect(view.newForYou).toEqual([
       expect.objectContaining({
         threadId: "thr_parent",
-        tier: "verify",
-        evidence: DIFF,
+        tier: "fyi",
         folded: [
           expect.objectContaining({
             threadId: "thr_r",
@@ -189,7 +184,6 @@ describe("deriveInbox: Audience, a child that answers to its parent folds in", (
   });
 
   it.each([
-    ["Verify (a diff of its own)", { environment: environment("env_c") }],
     ["FYI (a report)", {}],
     ["Broken (an error)", { status: "error" }],
     ["Broken (a failed queued send)", { queuedWork: "failed" }],
@@ -198,7 +192,6 @@ describe("deriveInbox: Audience, a child that answers to its parent folds in", (
       const view = deriveInbox(
         snapshot({
           threads: [parent(), child("thr_c", { lastReadAt, ...overrides })],
-          evidence: { env_c: DIFF },
         }),
       );
       expect(rowIds(view)).not.toContain("thr_c");
@@ -225,59 +218,17 @@ describe("deriveInbox: Audience, a child that answers to its parent folds in", (
     ]);
   });
 
-  it("holds the parent's new item back while its own evidence loads, so it doesn't flash up as FYI first", () => {
-    const view = deriveInbox(
-      snapshot({
-        threads: [
-          parent({ environment: environment("env_p"), latestAttentionAt: 150, lastReadAt: 0 }),
-          child("thr_r"),
-        ],
-      }),
-    );
-    expect(rows(view)).toEqual([]);
-  });
-
-  it("keeps scoped coming-back evidence and verification metadata when child reports fold into it", () => {
-    const view = deriveInbox(snapshot({
-      threads: [
-        parent({ environment: environment("env_p"), latestAttentionAt: 200, lastReadAt: 0 }),
-        child("thr_r", { latestAttentionAt: 230 }),
-      ],
-      evidence: { env_p: DIFF },
-      verifications: {
-        thr_parent: {
-          threadId: "thr_parent", verifiedAt: 100, client: "test",
-          diffBase: { headSha: "head", mergeBaseRef: "base", files: [{ path: "old.ts", revision: "old" }] },
-          prChecksState: null,
-        },
-      },
-      scoped: {
-        thr_parent: {
-          outcome: "available", verifiedAt: 100, attentionAt: 200,
-          diff: { fileCount: 1, insertions: 2, deletions: 0 }, paths: ["new.ts"],
-        },
-      },
-    }));
-    expect(view.newForYou).toMatchObject([{
-      threadId: "thr_parent", tier: "verify", attentionAt: 230,
-      evidence: { diff: { fileCount: 1, insertions: 2, deletions: 0 } },
-      comingBack: { verifiedAt: 100, scoped: true, verifiedPaths: ["old.ts"] },
-      folded: [{ threadId: "thr_r", state: "reported" }],
-    }]);
-  });
-
   it("moves the parent's item to New for you when a child reports after the parent was opened", () => {
     const view = deriveInbox(
       snapshot({
         threads: [
-          parent({ environment: environment("env_p"), latestAttentionAt: 50, lastReadAt: 60 }),
+          parent({ latestAttentionAt: 50, lastReadAt: 60 }),
           child("thr_r", { latestAttentionAt: 100 }),
         ],
-        evidence: { env_p: DIFF },
       }),
     );
     expect(view.newForYou).toMatchObject([
-      { threadId: "thr_parent", tier: "verify", news: true },
+      { threadId: "thr_parent", tier: "fyi", news: true },
     ]);
   });
 
@@ -288,23 +239,6 @@ describe("deriveInbox: Audience, a child that answers to its parent folds in", (
     ]) {
       expect(rows(deriveInbox(snapshot({ threads })))).toEqual([]);
     }
-  });
-
-  it("clears folded reports covered by the parent's Verification", () => {
-    const verification: Verification = {
-      threadId: "thr_parent",
-      verifiedAt: 110,
-      client: "test",
-      diffBase: null,
-      prChecksState: null,
-    };
-    const view = deriveInbox(
-      snapshot({
-        threads: [parent(), child("thr_r")],
-        verifications: { thr_parent: verification },
-      }),
-    );
-    expect(rows(view)).toEqual([]);
   });
 
   it("leaves out folded reports from before the Inbox started (ADR 0010)", () => {
@@ -328,15 +262,14 @@ describe("deriveInbox: Audience, a child that answers to its parent folds in", (
     const view = deriveInbox(
       snapshot({
         threads: [
-          parent({ environment: environment("env_p"), latestAttentionAt: 80, lastReadAt: 0 }),
+          parent({ latestAttentionAt: 80, lastReadAt: 0 }),
           child("thr_r", { latestAttentionAt: 100 }),
         ],
-        evidence: { env_p: DIFF },
         laters: { thr_parent: { threadId: "thr_parent", laterAt: 90, client: "test" } },
       }),
     );
     expect(view.newForYou).toMatchObject([
-      { threadId: "thr_parent", tier: "verify", attentionAt: 100 },
+      { threadId: "thr_parent", tier: "fyi", attentionAt: 100 },
     ]);
   });
 
@@ -385,18 +318,17 @@ describe("deriveInbox: a folded child that failed escalates on its parent's item
     ]);
   });
 
-  it("raises the parent's own Verify item to Broken", () => {
+  it("raises the parent's own FYI item to Broken", () => {
     const view = deriveInbox(
       snapshot({
         threads: [
-          parent({ environment: environment("env_p"), latestAttentionAt: 150, lastReadAt: 0 }),
+          parent({ latestAttentionAt: 150, lastReadAt: 0 }),
           child("thr_e", { status: "error" }),
         ],
-        evidence: { env_p: DIFF },
       }),
     );
     expect(view.newForYou).toMatchObject([
-      { threadId: "thr_parent", tier: "broken", word: "failed", evidence: null },
+      { threadId: "thr_parent", tier: "broken", word: "failed" },
     ]);
   });
 
@@ -497,15 +429,14 @@ describe("deriveInbox: a child's permission prompt stays with the parent agent (
     expect(rowIds(view)).not.toContain("thr_perm");
   });
 
-  it("raises the parent's own Verify item to approve", () => {
+  it("raises the parent's own FYI item to approve", () => {
     const view = deriveInbox(
       snapshot({
         threads: [
-          parent({ environment: environment("env_p"), latestAttentionAt: 150, lastReadAt: 0 }),
+          parent({ latestAttentionAt: 150, lastReadAt: 0 }),
           waitingChild(),
         ],
         interactions: { thr_perm: PERMISSION },
-        evidence: { env_p: DIFF },
       }),
     );
     expect(view.newForYou).toMatchObject([

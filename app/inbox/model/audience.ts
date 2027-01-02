@@ -20,7 +20,6 @@ import {
   type InboxSnapshot,
   type Need,
 } from "./types.js";
-import { evidenceOf, isVerified } from "./verify.js";
 
 type ThreadsById = ReadonlyMap<string, PluginSidebarThread>;
 
@@ -153,11 +152,7 @@ function newsOf(
     : completedAt;
   if (attentionAt === undefined || attentionAt === null) return null;
   base.attentionAt = attentionAt;
-  const seenAt = Math.max(
-    child.lastReadAt ?? 0,
-    owner.lastReadAt ?? 0,
-    snapshot.verifications[owner.id]?.verifiedAt ?? 0,
-  );
+  const seenAt = Math.max(child.lastReadAt ?? 0, owner.lastReadAt ?? 0);
   if (attentionAt <= seenAt) return null;
   if (failure?.kind === "item") {
     return { ...base, state: "failed", reason: failure.need.reason };
@@ -205,23 +200,6 @@ function needOf(folded: readonly FoldedChild[]): Need {
   };
 }
 
-/**
- * Still deciding Verify vs FYI: the owner's own evidence is loading, so a new
- * item holds back rather than flash up as FYI first (as `verify` does).
- */
-function ownEvidenceLoading(
-  owner: PluginSidebarThread,
-  snapshot: InboxSnapshot,
-): boolean {
-  const { inboxStartedAt } = snapshot;
-  return (
-    evidenceOf(owner, snapshot) === undefined &&
-    inboxStartedAt !== null &&
-    owner.latestAttentionAt > inboxStartedAt &&
-    !isVerified(owner, snapshot.verifications[owner.id])
-  );
-}
-
 /** Puts folded news on the owner's item, making or escalating it as needed. */
 function foldInto(
   owner: PluginSidebarThread,
@@ -249,19 +227,18 @@ function foldInto(
       TIER_ORDER[need.tier] < TIER_ORDER[existing.tier];
     return {
       ...existing,
-      ...(escalate ? { ...need, evidence: null } : {}),
+      ...(escalate ? need : {}),
       folded: shown,
       ...(childPermission ? { childPermission } : {}),
       news: existing.news || news,
       attentionAt: Math.max(existing.attentionAt, latest),
     };
   }
-  if (!ownerStopped || ownEvidenceLoading(owner, snapshot)) return null;
+  if (!ownerStopped) return null;
   return {
     threadId: owner.id,
     title: owner.displayTitle,
     ...needOf(shown),
-    evidence: null,
     attentionAt: Math.max(owner.latestAttentionAt, latest),
     folded: shown,
     ...(childPermission ? { childPermission } : {}),

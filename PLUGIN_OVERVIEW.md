@@ -2,22 +2,21 @@
 
 The sidebar gets three tabs. **Inbox** lists only the threads that need you. **Threads** keeps bb's full list: pinned threads, custom sections, projects, machines, worktrees and nested child threads. **Archive** lists archived threads, newest first, with search and a Restore button.
 
-Each Inbox item carries one word for what it needs:
+An item that needs something from you carries one word:
 
 - **answer**: the agent ended its turn with a question for you, or is waiting on a question form.
 - **approve**: the agent is waiting for you to approve a command, a file change, a tool call or a plan.
 - **failed**: the turn ended in an error.
-- **verify**: the agent finished with a diff or a pull request to check.
-- **fyi**: the agent finished with a report and nothing to check.
-- **unread**: you marked the thread unread, so it waits here until you open it.
+
+Finished work, and threads you marked unread, show only a dot.
 
 Items sit under **New for you** until you open them, then move to **Seen**. Threads that are still working collapse into one running count at the bottom, so they stay out of the list until they need you.
 
 ## Clearing items
 
-- Tap a **verify** item to see its diffstat and pull request checks. **Verify** records your sign-off on the bb server, which clears the item on every device you use bb on.
-- **Later** moves an item into a collapsed Later section at the bottom without verifying it. It returns to the list when the thread has something new.
-- Opening an **fyi** item clears it.
+- Tap an item to open its thread. That marks it read, and finished work leaves the list when you move to another thread.
+- Right-click an item (long-press on a phone) for bb's thread menu: mark it unread again, archive it, or choose **Later**.
+- **Later** moves an item into a collapsed Later section at the bottom. It returns to the list when the thread has something new, or when you choose **Move back to Inbox**.
 - When a child thread asks you something, it gets its own item that names its parent. A child that only reports folds into its parent's item.
 
 ## Spotting questions
